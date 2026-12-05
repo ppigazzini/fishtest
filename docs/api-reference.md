@@ -288,7 +288,28 @@ server can check that the worker holds that task.
 
 ## Read-only endpoints
 
-These endpoints need no authentication.
+These endpoints take no worker credentials.
+
+Some requests need a web login: the session cookie from `POST /login`. Without
+one, they return HTTP 401 with a JSON error payload before any run is read.
+
+| Endpoint | Without a login |
+|---|---|
+| `GET /api/active_runs` | Served |
+| `GET /api/finished_runs` | Served for page 1, or with a recent `timestamp` |
+| `POST /api/actions` | Served for the run-scoped filters below |
+| `GET /api/get_run/{id}` | Served for a recent run |
+| `GET /api/get_elo/{id}` | Served for a recent run |
+| `GET /api/get_task/{id}/{task_id}` | HTTP 401 |
+| `GET /api/calc_elo` | Served |
+| `GET /api/nn/{id}` | Served |
+| `GET /api/pgn/{id}` | Served |
+| `GET /api/run_pgns/{id}` | Served |
+| `GET /api/rate_limit` | Served |
+
+A run is recent when its ID was created within the last
+`ANONYMOUS_RUN_MAX_AGE_DAYS` days (`http/settings.py`). The age comes from the
+ObjectId, whether or not the run has finished.
 
 ### GET /api/active_runs
 
@@ -308,11 +329,23 @@ Returns 50 finished runs per page, keyed by run ID.
 | `ltc_only` | any non-empty value keeps only long time control runs |
 | `timestamp` | a UNIX timestamp, 10 digits with optional fraction; keeps the runs updated since then |
 
+Without a login, a page after the first needs a `timestamp` within the last
+`ANONYMOUS_RUN_MAX_AGE_DAYS` days.
+
 ### POST /api/actions
 
 Returns up to 200 event-log entries matching the MongoDB filter in the JSON
 body, in the collection's natural order. A body that is not a valid filter
 returns `[]`. The response allows any origin.
+
+Without a login the body must select runs, and may contain only these keys.
+Any other body returns HTTP 401.
+
+| Key | Value |
+|---|---|
+| `run_id` (required) | A run ID, or `{"$in": [run IDs]}` |
+| `action` | An action name, or `{"$in": [action names]}` |
+| `time` | `{"$gte": number}` |
 
 ### GET /api/get_run/{id}
 
@@ -373,6 +406,8 @@ Request bodies are validated against vtjson schemas in `schemas.py`:
 - `api_schema`: the whole body of every worker endpoint except
   `request_version`.
 - `gzip_data`: the decoded PGN upload starts with the gzip signature.
+- `anonymous_actions_query_schema`: the `POST /api/actions` body of a request
+  without a login.
 
 A failed validation returns HTTP 400.
 
@@ -391,3 +426,6 @@ A failed validation returns HTTP 400.
 6. Add a contract test in `tests/test_api.py`.
 7. If the endpoint requires worker authentication, add its path to
    `WORKER_API_PATHS` in `api.py`.
+8. If a scraper can make a read endpoint costly, call `UserApi.require_login()`
+   or `require_login_for_old_run()` before reading any run, and add the endpoint
+   to the table under "Read-only endpoints".
