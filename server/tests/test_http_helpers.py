@@ -117,6 +117,18 @@ class CookieSessionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 cookie_session._secret_key()
 
+    def test_secret_from_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "fishtest.authentication-secret").write_text(
+                "credential-secret\n", encoding="utf-8"
+            )
+            with mock.patch.dict(
+                os.environ,
+                {"CREDENTIALS_DIRECTORY": directory},
+                clear=True,
+            ):
+                self.assertEqual(cookie_session._secret_key(), "credential-secret")
+
     def test_insecure_dev_fallback(self):
         with mock.patch.dict(
             os.environ,

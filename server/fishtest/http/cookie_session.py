@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from fishtest.http.settings import AUTHENTICATION_SECRET, secret_value
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -31,7 +33,8 @@ class MissingAuthenticationSecretError(RuntimeError):
     def __init__(self, env_name: str) -> None:
         """Create a MissingAuthenticationSecretError for the given env var name."""
         message = (
-            "Missing FISHTEST_AUTHENTICATION_SECRET "
+            f"Missing the {AUTHENTICATION_SECRET.credential} credential and "
+            f"{AUTHENTICATION_SECRET.variable} "
             f"(set {env_name}=1 to allow insecure dev fallback)."
         )
         super().__init__(message)
@@ -39,7 +42,7 @@ class MissingAuthenticationSecretError(RuntimeError):
 
 def _secret_key() -> str:
     """Return the application secret used for cookie signing."""
-    value = os.environ.get("FISHTEST_AUTHENTICATION_SECRET", "").strip()
+    value = secret_value(AUTHENTICATION_SECRET)
     if not value:
         insecure = os.environ.get(INSECURE_DEV_ENV, "").strip().lower()
         if insecure in {"1", "true", "yes", "on"}:

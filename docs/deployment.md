@@ -27,13 +27,13 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 | `FISHTEST_PRIMARY_PORT` | Yes | `-1` | Fixed primary port (typically 8000) |
 | `FISHTEST_URL` | No | the first request's origin | Public URL (e.g., `https://tests.stockfishchess.org`) the server writes into run links in its log |
 | `FISHTEST_NN_URL` | No | (unset => request host; empty => same-host) | Base URL workers use to download neural networks (see below) |
-| `FISHTEST_AUTHENTICATION_SECRET` | Yes | -- | Cookie signing secret (itsdangerous) |
-| `FISHTEST_CAPTCHA_SECRET` | For signup | -- | reCAPTCHA secret key; without it every signup fails |
+| `FISHTEST_AUTHENTICATION_SECRET` | Yes | -- | Cookie signing secret (itsdangerous), when its credential holds none (see [Secrets](#secrets)) |
+| `FISHTEST_CAPTCHA_SECRET` | For signup | -- | reCAPTCHA secret key, when its credential holds none; without either every signup fails |
 | `FISHTEST_CAPTCHA_SITE_KEY` | No | built-in | reCAPTCHA site key for signup |
 | `FISHTEST_INSECURE_DEV` | No | -- | `1`, `true`, `yes` or `on` for development mode (insecure secret) |
 | `FISHTEST_JINJA_TEMPLATES_DIR` | No | auto | Override Jinja2 templates directory |
 | `FISHTEST_STATIC_DIR` | No | the package's `static/` | Override the directory mounted at `/static` |
-| `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit |
+| `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit, when its credential holds none |
 | `OPENAPI_URL` | No | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` (development-only) |
 | `MCP_PATH` | No | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
 | `UVICORN_WORKERS` | No | -- | On the primary, an integer other than `1` stops the server at startup |
@@ -42,14 +42,63 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 The startup check reads these variables, not Uvicorn's `--workers` argument,
 so the systemd unit passes `--workers $UVICORN_WORKERS`.
 
-**Session invalidation**: deploying a new `FISHTEST_AUTHENTICATION_SECRET`
-invalidates all existing sessions. Users must re-authenticate once.
+**Session invalidation**: deploying a new cookie signing secret invalidates
+all existing sessions. Users must re-authenticate once.
 
 ### Primary instance detection
 
 If `FISHTEST_PORT == FISHTEST_PRIMARY_PORT`, the instance is primary. If
 either value is unset, not an integer, or negative, the instance is primary
 too.
+
+## Secrets
+
+The server reads each secret from its systemd credential, else from its
+environment variable. An absent or empty credential falls back to the
+variable, which tests and local runs set.
+
+| Secret | Credential | Variable | Required |
+|--------|------------|----------|----------|
+| Cookie signing secret | `fishtest.authentication-secret` | `FISHTEST_AUTHENTICATION_SECRET` | Yes |
+| reCAPTCHA secret key | `fishtest.captcha-secret` | `FISHTEST_CAPTCHA_SECRET` | For signup |
+| GitHub token | `fishtest.gh-token` | `GH_TOKEN` | No |
+
+In production, keep each secret encrypted in `/etc/credstore.encrypted`, a
+directory only root reads, and out of the unit and its environment:
+`systemctl show` and the unit file show every `Environment=` line to any local
+user, a process passes its environment to its children, and the cookie signing
+secret forges any session, an approver's included. systemd decrypts the
+credentials when an instance starts and gives it a read-only copy that only
+the service user and root read. The unit needs systemd 254 or later, for
+`ImportCredential=`.
+
+`systemd-creds encrypt` encrypts a secret with the host key,
+`/var/lib/systemd/credential.secret`, which it creates on first use, and also
+with the TPM2 chip when the host has one. A credential holds its name, and
+decryption under another name fails. Encrypt a new cookie signing secret:
+
+```bash
+openssl rand -hex 32 | sudo systemd-creds encrypt --name=fishtest.authentication-secret - /etc/credstore.encrypted/fishtest.authentication-secret
+```
+
+Encrypt a secret you have, out of the shell history and the process list:
+
+```bash
+read -rsp 'reCAPTCHA secret: ' value && printf '%s' "$value" | sudo systemd-creds encrypt --name=fishtest.captcha-secret - /etc/credstore.encrypted/fishtest.captcha-secret; unset value
+```
+
+The GitHub token goes in `fishtest.gh-token` the same way. The server's
+HTTP client, requests, also reads the service user's `~/.netrc`, and an
+`api.github.com` entry there replaces the token in every GitHub API call with
+its login and password: keep the token in the credential only.
+
+An instance reads its credentials when it starts, so restart the instances
+after a change, then list the credentials an instance holds:
+
+```bash
+sudo systemctl restart fishtest@{8000..8003}
+sudo ls /run/credentials/fishtest@8000.service
+```
 
 ## Primary / secondary instance model
 
@@ -109,24 +158,9 @@ File: `/etc/systemd/system/fishtest@.service`
 
 Copy the following file as-is. Replace `USER_NAME` with the actual user,
 `SERVER_NAME` with the actual domain, and `OPTIONAL_NN_URL` with one of
-the values below. The secrets go in a file only root reads, not in the unit:
-`systemctl cat` and the unit file itself show every `Environment=` line to any
-local user, and the cookie signing secret forges any session, an approver's
-included. systemd reads the file as root before the service starts:
-
-```bash
-sudo install -d -m 700 /etc/fishtest
-sudo install -m 600 /dev/null /etc/fishtest/secrets.env
-sudoedit /etc/fishtest/secrets.env
-```
-
-```ini
-FISHTEST_AUTHENTICATION_SECRET=CHANGE_ME
-FISHTEST_CAPTCHA_SECRET=CHANGE_ME
-```
-
-Replace each `CHANGE_ME` with the production cookie signing secret and the
-reCAPTCHA secret.
+the values below. The unit loads the secrets as credentials (see
+[Secrets](#secrets)): an instance does not start without the cookie signing
+secret, and gets each other secret that exists.
 
 `OPTIONAL_NN_URL` -- base URL workers use to download neural networks:
 
@@ -158,10 +192,11 @@ Type=simple
 Environment="UVICORN_WORKERS=1"
 Environment="FISHTEST_URL=https://SERVER_NAME"
 Environment="FISHTEST_NN_URL=OPTIONAL_NN_URL"
-# The cookie signing secret (required in production) and the reCAPTCHA secret,
-# in a file only root reads.
+# The cookie signing secret: the instance does not start without it.
+LoadCredentialEncrypted=fishtest.authentication-secret:/etc/credstore.encrypted/fishtest.authentication-secret
+# The reCAPTCHA secret and the GitHub token, each one that exists.
+ImportCredential=fishtest.*
 # Development-only insecure fallback requires explicit opt-in: Environment="FISHTEST_INSECURE_DEV=1"
-EnvironmentFile=/etc/fishtest/secrets.env
 
 # Port of *this* instance
 Environment="FISHTEST_PORT=%i"
