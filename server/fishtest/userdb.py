@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import math
 import re
 import secrets
@@ -9,7 +10,8 @@ import zlib
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from pymongo import ASCENDING
+from pymongo import ASCENDING, DESCENDING
+from pymongo.errors import DuplicateKeyError
 from valgebra import ValidationError
 
 import fishtest.github_api as gh
@@ -18,9 +20,20 @@ from fishtest.http.cookie_session import (
     session_matches_password,
     session_seconds_left,
 )
-from fishtest.http.settings import FAILED_LOGIN_BURST, FAILED_LOGIN_REFILL_S
+from fishtest.http.settings import (
+    FAILED_LOGIN_BURST,
+    FAILED_LOGIN_REFILL_S,
+    GITHUB_EVENTS_KEPT_DAYS,
+    GITHUB_PENDING_LINK_MINUTES,
+)
 from fishtest.lru_cache import lru_cache
-from fishtest.schemas import api_token_schema, user_schema
+from fishtest.schemas import (
+    api_token_schema,
+    github_event_schema,
+    github_link_schema,
+    github_pending_link_schema,
+    user_schema,
+)
 from fishtest.schemas import tests_repo as tests_repo_schema
 
 DEFAULT_MACHINE_LIMIT = 16
@@ -157,6 +170,13 @@ def _api_token_scopes(user):
     return tuple(scope for scope in API_TOKEN_SCOPES if approver or scope != "admin")
 
 
+def _password_bind(link_id, username, password):
+    # Keyed with the random id of the link and not with a secret of the site, whose
+    # rotation would end every link.
+    message = f"{username}\0{password}".encode()
+    return hmac.new(bytes.fromhex(link_id), message, hashlib.sha256).hexdigest()
+
+
 class ApiTokenGrant(NamedTuple):
     """The user an API token acts for, and what it allows."""
 
@@ -170,6 +190,9 @@ class UserDb:
         self.users = self.db["users"]
         self.user_cache = self.db["user_cache"]
         self.api_tokens = self.db["api_tokens"]
+        self.github_links = self.db["github_links"]
+        self.github_pending_links = self.db["github_pending_links"]
+        self.github_events = self.db["github_events"]
         self.top_month = self.db["top_month"]
 
     def clear_cache(self):
@@ -375,6 +398,137 @@ class UserDb:
             )
         return ApiTokenGrant(username, record["scope"])
 
+    def propose_github_link(self, username, account):
+        """Keep a GitHub account until its user confirms it, and return the key."""
+        pending = {
+            "_id": secrets.token_hex(16),
+            "github_id": account.id,
+            "login": account.login,
+            "user_id": self._login_state(username)["_id"],
+            "expires_at": datetime.now(UTC)
+            + timedelta(minutes=GITHUB_PENDING_LINK_MINUTES),
+        }
+        github_pending_link_schema.validate(pending)
+        self.github_pending_links.insert_one(pending)
+        return pending["_id"]
+
+    def proposed_github_link(self, username, key):
+        """Return the GitHub account that waits for the user under `key`, or None."""
+        return self.github_pending_links.find_one(
+            {
+                "_id": key,
+                "user_id": self._login_state(username)["_id"],
+                # The TTL index deletes an expired one within a minute or so.
+                "expires_at": {"$gt": datetime.now(UTC)},
+            },
+        )
+
+    def confirm_github_link(self, username, password, key):
+        """Link the GitHub account that waits under `key`, and report whether it did.
+
+        `password` is the one the user confirmed: the link ends with it. False when
+        none waits, or when the account or the user has a link.
+        """
+        pending = self.proposed_github_link(username, key)
+        if (
+            pending is None
+            or not self.github_pending_links.delete_one({"_id": key}).deleted_count
+            or self.github_link(username) is not None
+        ):
+            return False
+        link_id = secrets.token_hex(16)
+        link = {
+            "_id": pending["github_id"],
+            "login": pending["login"],
+            "user_id": pending["user_id"],
+            "link_id": link_id,
+            "password_bind": _password_bind(link_id, username, password),
+            "linked_at": datetime.now(UTC),
+        }
+        github_link_schema.validate(link)
+        # The event first, so no link is made without the notice of it.
+        event = self._add_github_event(link, "linked")
+        try:
+            self.github_links.insert_one(link)
+        except DuplicateKeyError:
+            self.github_events.delete_one({"_id": event})
+            return False
+        print(
+            f"GitHub account linked to user: {username}, "
+            f"id: {link['_id']}, login: {link['login']}",
+            flush=True,
+        )
+        return True
+
+    def github_link(self, username):
+        """Return the GitHub link of a user, or None.
+
+        A link made under an older password ends here, however the password
+        changed: whoever knew the old one could have made the link.
+        """
+        user = self._login_state(username)
+        if user is None:
+            return None
+        link = self.github_links.find_one({"user_id": user["_id"]})
+        if link is None:
+            return None
+        bind = _password_bind(link["link_id"], username, user.get("password", ""))
+        if not hmac.compare_digest(link["password_bind"], bind):
+            self.remove_github_link(username, "password_changed")
+            return None
+        return link
+
+    def remove_github_link(self, username, kind, *, removed_by=None):
+        """Remove the GitHub link of a user, and report whether there was one.
+
+        `kind` names the reason in the event the user sees, and `removed_by` an
+        approver in the server log.
+        """
+        user = self._login_state(username)
+        if user is None:
+            return False
+        removed = False
+        # Every one: without the unique index two concurrent links can exist.
+        for link in self.github_links.find({"user_id": user["_id"]}):
+            if not self.github_links.delete_one(
+                {"_id": link["_id"], "link_id": link["link_id"]},
+            ).deleted_count:
+                continue
+            removed = True
+            self._add_github_event(link, kind)
+            by = f", by: {removed_by}" if removed_by else ""
+            print(
+                f"GitHub account unlinked from user: {username}, "
+                f"id: {link['_id']}, login: {link['login']}, reason: {kind}{by}",
+                flush=True,
+            )
+        return removed
+
+    def _add_github_event(self, link, kind):
+        now = datetime.now(UTC)
+        event = {
+            "user_id": link["user_id"],
+            "kind": kind,
+            "github_id": link["_id"],
+            "login": link["login"],
+            "at": now,
+            "expires_at": now + timedelta(days=GITHUB_EVENTS_KEPT_DAYS),
+        }
+        github_event_schema.validate(event)
+        return self.github_events.insert_one(event).inserted_id
+
+    def get_github_events(self, username, *, since=None):
+        """Return the changes of the user's GitHub link, the newest first."""
+        user = self.get_user(username)
+        if user is None:
+            return []
+        query = {"user_id": user["_id"]}
+        if since is not None:
+            query["at"] = {"$gt": since}
+        return list(
+            self.github_events.find(query, sort=[("at", DESCENDING)], limit=20),
+        )
+
     def get_users(self):
         return self.users.find(sort=[("_id", ASCENDING)])
 
@@ -458,7 +612,18 @@ class UserDb:
         )
         self.clear_cache()
 
+    def forget_github(self, user):
+        """Delete what is kept of the GitHub account of a user who is removed."""
+        for collection in (
+            self.github_links,
+            self.github_pending_links,
+            self.github_events,
+        ):
+            collection.delete_many({"user_id": user["_id"]})
+
     def remove_user(self, user, rejector):
+        # Before the user, so a failure in between leaves no link without one.
+        self.forget_github(user)
         result = self.users.delete_one({"_id": user["_id"]})
         if result.deleted_count > 0:
             # User successfully deleted

@@ -1,4 +1,5 @@
 {% extends "base.html.j2" %}
+{% from "github_macros.html.j2" import account as github_account, event as github_event %}
 
 {% block title %}{% if profile %}Profile | Stockfish Testing{% else %}User Management | Stockfish Testing{% endif %}{% endblock %}
 
@@ -352,6 +353,67 @@
       </form>
     {% endif %}
   </section>
+
+  {% if github %}
+    <section id="github-account" class="mt-4">
+      <h4>GitHub account</h4>
+      {% if github.link %}
+        <p>
+          Linked: {{ github_account(github.link.login, github.link._id) }},
+          since {{ format_date(github.link.linked_at) }}.
+          {% if profile %}A password change removes the link.{% endif %}
+        </p>
+      {% else %}
+        <p>No GitHub account is linked.</p>
+      {% endif %}
+      {% if profile and github.link %}
+        <form id="github_unlink_form" action="/user" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="input-group mb-3">
+            <div class="form-floating">
+              <input
+                type="password"
+                class="form-control"
+                id="github_password"
+                name="github_password"
+                placeholder="Password"
+                autocomplete="current-password"
+                required
+              />
+              <label for="github_password" class="d-flex align-items-end">Password</label>
+            </div>
+            <span class="input-group-text toggle-password-visibility" role="button">
+              <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
+            </span>
+          </div>
+          <button name="github" value="unlink" type="submit" class="btn btn-danger w-100">
+            Unlink GitHub account
+          </button>
+        </form>
+      {% elif profile %}
+        <form id="github_link_form" action="/user" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button name="github" value="link" type="submit" class="btn btn-primary w-100">
+            Link GitHub account
+          </button>
+        </form>
+      {% elif github.link %}
+        <form id="github_remove_form" action="{{ request.url }}" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button name="github" value="remove" type="submit" class="btn btn-danger w-100">
+            Remove GitHub link
+          </button>
+        </form>
+      {% endif %}
+      {% if github.events %}
+        <ul id="github-events" class="list-unstyled small mt-3">
+          {% for event in github.events %}
+            <li>{{ github_event(event) }}.</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </section>
+  {% endif %}
 </div>
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>

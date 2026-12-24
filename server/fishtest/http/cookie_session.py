@@ -12,11 +12,12 @@ import os
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from fishtest.http.settings import (
     AUTHENTICATION_SECRET,
+    GITHUB_NOTICE_DAYS,
     SESSION_MAX_AGE_SECONDS,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
     secret_value,
@@ -27,12 +28,15 @@ if TYPE_CHECKING:
 
     from starlette.requests import Request
 
+_EPOCH: Final = datetime.fromtimestamp(0, UTC)
+
 SESSION_COOKIE_NAME: Final[str] = "fishtest_session"
 # The name on a site served over HTTPS. A browser takes a `__Host-` cookie only
 # with Secure, the path / and no domain, so no other host can set or read it.
 HOST_ONLY_SESSION_COOKIE_NAME: Final[str] = f"__Host-{SESSION_COOKIE_NAME}"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
 AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
+GITHUB_NOTICES_SEEN_KEY: Final[str] = "github_notices_seen"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
 INSECURE_DEV_ENV: Final[str] = "FISHTEST_INSECURE_DEV"
 # The shortest cookie signing secret outside development mode.
@@ -127,6 +131,35 @@ def _login_time(session_data: Mapping[str, object]) -> int | None:
         return int(datetime.fromisoformat(created_at).timestamp())
     except ValueError:
         return None
+
+
+def github_notices_since(session_data: Mapping[str, object]) -> datetime:
+    """Return the time after which the session has GitHub notices to show.
+
+    The newest one it dismissed, or `GITHUB_NOTICE_DAYS` before its login, so a
+    user who logs in again learns of a change made while away.
+    """
+    seen = session_data.get(GITHUB_NOTICES_SEEN_KEY)
+    if isinstance(seen, int):
+        return _EPOCH + timedelta(milliseconds=seen)
+    login_time = _login_time(session_data) or 0
+    return _EPOCH + timedelta(seconds=login_time, days=-GITHUB_NOTICE_DAYS)
+
+
+def dismiss_github_notices(session_data: dict[str, object], newest: str) -> None:
+    """Hide from the session the notices up to the `newest` its page showed.
+
+    `newest` is the time of that notice in milliseconds, as a form sends it. A
+    later notice, which the page did not show, stays.
+    """
+    if newest.isascii() and newest.isdigit():
+        now = time.time_ns() // 1_000_000
+        session_data[GITHUB_NOTICES_SEEN_KEY] = min(int(newest[:16]), now)
+
+
+def epoch_milliseconds(moment: datetime) -> int:
+    """Return a time as MongoDB stores it, without the rounding of a float."""
+    return (moment - _EPOCH) // timedelta(milliseconds=1)
 
 
 def session_seconds_left(session_data: Mapping[str, object]) -> int:

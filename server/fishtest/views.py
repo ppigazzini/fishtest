@@ -30,6 +30,7 @@ from valgebra import ValidationError
 
 import fishtest.github_api as gh
 import fishtest.stats.stat_util
+from fishtest import github_login
 from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http.boundary import (
     build_template_context,
@@ -42,6 +43,7 @@ from fishtest.http.cookie_session import (
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
+    dismiss_github_notices,
     password_stamp,
 )
 from fishtest.http.csrf import csrf_token_from_form
@@ -2031,6 +2033,143 @@ def _api_token_rows(
     return rows
 
 
+# === Linked GitHub account ===
+_GITHUB_PENDING_KEY = "github_pending"
+
+
+def _github_app() -> github_login.GitHubApp:
+    app = github_login.github_app()
+    if app is None:
+        raise StarletteHTTPException(status_code=404)
+    return app
+
+
+def _to_profile(
+    request: _ViewContext,
+    message: str | None = None,
+) -> RedirectResponse:
+    """Send the user to their own page, with an error to show there."""
+    if message is not None:
+        request.session.flash(message, "error")
+    return RedirectResponse(url="/user", status_code=303)
+
+
+def _start_github_link(request: _ViewContext, userid: str) -> RedirectResponse:
+    """Send a user to GitHub, to choose the account to link."""
+    app = _github_app()
+    if request.host.lower() != urlsplit(app.site_url).netloc.lower():
+        # GitHub answers on the public host, which has a session of its own.
+        return RedirectResponse(url=f"{app.site_url}/user", status_code=303)
+    if request.userdb.github_link(userid) is not None:
+        return _to_profile(request, "Unlink your GitHub account first.")
+    url = github_login.start_flow(request.session.data, app, user=userid)
+    return RedirectResponse(url=url, status_code=303)
+
+
+def github_callback(request: _ViewContext) -> RedirectResponse:
+    """Take GitHub's answer, and ask for the password before anything is linked."""
+    _append_no_store_headers(request)
+    app = _github_app()
+    userid = request.authenticated_userid
+    flow = github_login.take_flow(
+        request.session.data,
+        request.params.get("state", ""),
+    )
+    if flow is None or not userid or flow["user"] != userid:
+        return _to_profile(request, "The GitHub request has expired. Try again.")
+    try:
+        account = github_login.authorized_account(app, flow, request.params)
+    except github_login.GitHubLoginError as e:
+        logger.warning(
+            "GitHub authorization failed for user: %s, from %s: %s",
+            userid,
+            request.remote_addr,
+            e.reason,
+        )
+        return _to_profile(request, str(e))
+    request.session.data[_GITHUB_PENDING_KEY] = request.userdb.propose_github_link(
+        userid,
+        account,
+    )
+    return RedirectResponse(url="/login/github/link", status_code=303)
+
+
+def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
+    """Name the GitHub account and link it once the user gives the password."""
+    _append_no_store_headers(request)
+    # A page that takes a password for a binding stays out of any frame.
+    request.response_headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    _github_app()
+    userid = ensure_logged_in(request)
+    if isinstance(userid, RedirectResponse):
+        return userid
+    key = request.session.data.get(_GITHUB_PENDING_KEY)
+    pending = request.userdb.proposed_github_link(userid, key) if key else None
+    if pending is None:
+        request.session.data.pop(_GITHUB_PENDING_KEY, None)
+        return _to_profile(request, "The GitHub request has expired. Try again.")
+    if request.method == "POST":
+        user_data = request.userdb.get_user(userid)
+        password = _form_string_value(request.POST, "password").strip()
+        if _confirm_password(request, user_data, password):
+            del request.session.data[_GITHUB_PENDING_KEY]
+            if request.userdb.confirm_github_link(userid, user_data["password"], key):
+                return _to_profile(request)
+            return _to_profile(
+                request,
+                "Not linked: this GitHub account, or yours, has a link already.",
+            )
+    return {"github_id": pending["github_id"], "github_login": pending["login"]}
+
+
+def _apply_github_form(
+    request: _ViewContext,
+    user_data: dict[str, Any],
+    userid: str,
+) -> RedirectResponse:
+    """Link or unlink a GitHub account, or hide the notices the page showed.
+
+    On another user's page only an approver gets here, and removes the link.
+    """
+    action = _form_string_value(request.POST, "github")
+    user_name = user_data["username"]
+    if user_name != userid:
+        if action == "remove":
+            request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
+    elif action == "link":
+        return _start_github_link(request, userid)
+    elif action == "dismiss":
+        dismiss_github_notices(
+            request.session.data,
+            _form_string_value(request.POST, "newest"),
+        )
+    elif action == "unlink":
+        password = _form_string_value(request.POST, "github_password").strip()
+        if _confirm_password(request, user_data, password):
+            request.userdb.remove_github_link(user_name, "unlinked")
+    return RedirectResponse(url=request.path, status_code=303)
+
+
+def _github_section(
+    request: _ViewContext,
+    user_name: str,
+    *,
+    profile: bool,
+) -> dict[str, Any] | None:
+    """Describe the GitHub link of a user and its changes, or None to show none.
+
+    With the feature off a user's own page shows none, and an approver still
+    sees a link and can remove it.
+    """
+    if profile and github_login.github_app() is None:
+        return None
+    link = request.userdb.github_link(user_name)
+    events = request.userdb.get_github_events(user_name)
+    if not (profile or link or events):
+        return None
+    return {"link": link, "events": events}
+
+
 def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
     _append_no_store_headers(request)
     userid = ensure_logged_in(request)
@@ -2046,6 +2185,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     user_data = request.userdb.get_user(user_name)
     if user_data is None:
         raise StarletteHTTPException(status_code=404)
+    if "github" in request.POST:
+        return _apply_github_form(request, user_data, userid)
     new_api_token = None
     if profile and "api_token" in request.POST:
         new_api_token = _apply_api_token_form(request, user_data)
@@ -2113,6 +2254,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 # Whoever knew the old password could have made the token.
                 if request.userdb.revoke_api_token(user_name):
                     request.session.flash("API token revoked")
+                request.userdb.remove_github_link(user_name, "password_changed")
                 # This browser stays logged in, and every other session ends.
                 request.session.data[SESSION_STAMP_KEY] = password_stamp(
                     user_name,
@@ -2125,9 +2267,11 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 + " user "
                 + user_name,
             )
-            # Before the save, so a failed save leaves no token behind a block. An
-            # unblock revokes too: the user may have been blocked outside this form.
+            # Before the save, so a failed save leaves no token and no GitHub link
+            # behind a block. An unblock revokes too: the user may have been blocked
+            # outside this form.
             request.userdb.revoke_api_token(user_name)
+            request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
             request.userdb.clear_cache()
             request.userdb.save_user(user_data)
             request.actiondb.block_user(
@@ -2190,6 +2334,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         ),
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
+        "github": _github_section(request, user_name, profile=profile),
     }
 
 
@@ -4205,6 +4350,16 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         },
     ),
     (logout, "/logout", {"require_csrf": True, "request_method": "POST"}),
+    (github_callback, "/login/github/callback", {}),
+    (
+        github_confirm,
+        "/login/github/link",
+        {
+            "renderer": "github_link.html.j2",
+            "require_csrf": True,
+            "request_method": ("GET", "POST"),
+        },
+    ),
     (
         signup,
         "/signup",

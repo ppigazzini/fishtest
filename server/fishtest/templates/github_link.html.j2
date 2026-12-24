@@ -1,0 +1,45 @@
+{% extends "base.html.j2" %}
+{% from "github_macros.html.j2" import account %}
+
+{% block title %}Link GitHub account | Stockfish Testing{% endblock %}
+
+{% block body %}
+<div class="col-limited-size">
+  <header class="text-md-center py-2">
+    <h2>Link GitHub account</h2>
+  </header>
+
+  <p>
+    Link GitHub account {{ account(github_login, github_id) }} to your account
+    <strong>{{ current_user.username }}</strong>? Enter your password to confirm.
+  </p>
+
+  <form id="github_link_form" action="/login/github/link" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="input-group mb-3">
+      <div class="form-floating">
+        <input
+          type="password"
+          class="form-control"
+          id="password"
+          name="password"
+          placeholder="Password"
+          autocomplete="current-password"
+          required
+          autofocus
+        >
+        <label for="password" class="d-flex align-items-end">Password</label>
+      </div>
+      <span class="input-group-text toggle-password-visibility" role="button">
+        <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
+      </span>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="submit" class="btn btn-primary flex-fill">Link</button>
+      <a href="{{ urls.user_profile }}" class="btn btn-secondary flex-fill">Cancel</a>
+    </div>
+  </form>
+</div>
+
+<script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>
+{% endblock %}

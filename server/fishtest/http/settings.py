@@ -86,6 +86,21 @@ API_PGN_BODY_MAX_BYTES: int = 16 * 1024 * 1024
 FAILED_LOGIN_BURST: int = 20
 FAILED_LOGIN_REFILL_S: int = 300
 
+# The GitHub callbacks an instance answers at once, each holding a threadpool
+# token during its two calls to GitHub, and the seconds both calls may take.
+# Invariant: GITHUB_LOGIN_CALLS_MAX << THREADPOOL_TOKENS, so a slow GitHub cannot
+# starve the pages and API routes the same instance serves.
+# Details: docs/threading-model.md (section: "GitHub callback cap").
+GITHUB_LOGIN_CALLS_MAX: int = 8
+GITHUB_LOGIN_DEADLINE_S: float = 10.0
+
+# How long a GitHub account waits for the password that links it, how long the
+# account page lists a change of the link, and how far back a login shows one.
+# Details: docs/ui-reference.md (section: "GitHub account").
+GITHUB_PENDING_LINK_MINUTES: int = 10
+GITHUB_EVENTS_KEPT_DAYS: int = 365
+GITHUB_NOTICE_DAYS: int = 14
+
 # Template and UI view defaults.
 WORKERS_PAGE_SIZE: int = 25
 WORKERS_MAX_ALL: int = 5000
@@ -126,6 +141,15 @@ def env_int(name: str, *, default: int) -> int:
         return default
 
 
+def public_url() -> str | None:
+    """Return the URL browsers reach the site at, without a trailing slash.
+
+    `FISHTEST_URL`, such as https://tests.stockfishchess.org; unset in a
+    development instance served on a local address.
+    """
+    return os.environ.get("FISHTEST_URL", "").strip().rstrip("/") or None
+
+
 def default_static_dir() -> Path:
     """Return the default static directory path for `/static` mounting."""
     env_value = os.environ.get("FISHTEST_STATIC_DIR", "").strip()
@@ -151,7 +175,11 @@ AUTHENTICATION_SECRET = Secret(
 )
 CAPTCHA_SECRET = Secret("fishtest.captcha-secret", "FISHTEST_CAPTCHA_SECRET")
 GH_TOKEN = Secret("fishtest.gh-token", "GH_TOKEN")
-SECRETS = (AUTHENTICATION_SECRET, CAPTCHA_SECRET, GH_TOKEN)
+GITHUB_CLIENT_SECRET = Secret(
+    "fishtest.github-client-secret",
+    "FISHTEST_GITHUB_CLIENT_SECRET",
+)
+SECRETS = (AUTHENTICATION_SECRET, CAPTCHA_SECRET, GH_TOKEN, GITHUB_CLIENT_SECRET)
 
 
 def secret_value(secret: Secret) -> str:
@@ -218,16 +246,11 @@ class AppSettings:
         mcp_path_raw = os.environ.get("MCP_PATH", "").strip()
         mcp_path: str | None = mcp_path_raw or None
 
-        # The public URL, such as https://tests.stockfishchess.org; unset in a
-        # development instance served on a local address.
-        public_url_raw = os.environ.get("FISHTEST_URL", "").strip()
-        public_url: str | None = public_url_raw.rstrip("/") or None
-
         return cls(
             port=port,
             primary_port=primary_port,
             is_primary_instance=is_primary_instance,
             openapi_url=openapi_url,
             mcp_path=mcp_path,
-            public_url=public_url,
+            public_url=public_url(),
         )
