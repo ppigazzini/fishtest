@@ -1,6 +1,7 @@
 # ruff: noqa: ANN201, ANN206, B904, D100, D101, D102, E501, EM102, INP001, PLC0415, PT009, S105, TRY003
 """Test auth, session, and shared user-facing smoke routes."""
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -556,6 +557,13 @@ class TestUsers(UiUserTestCase):
         self.assertEqual(response.status_code, 302)
         updated_user = self.rundb.userdb.get_user(self.username)
         self.assertEqual(updated_user["tests_repo"], self.tests_repo)
+
+    def test_profile_form_does_not_post_the_github_token(self):
+        self._login_user()
+        page = self.client.get("/user").text
+        field = re.search(r'<input[^>]*id="github_token"[^>]*>', page).group()
+        # A browser submits only the controls that have a name.
+        self.assertNotIn("name=", field)
 
     def test_user_admin_post_requires_csrf(self):
         target_username = self.signup_username
