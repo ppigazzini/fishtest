@@ -46,7 +46,11 @@ HTMX_INPUT_CHANGED_DELAY_MS: int = 350
 # Keep session cookie values below the practical 4 KB browser limit, leaving
 # room for the cookie name and attributes.
 SESSION_COOKIE_VALUE_MAX_BYTES: int = 3800
+# How long a login lasts, with Remember me and without. The server ends the
+# session then, whatever cookie the browser still sends.
+# Details: docs/ui-reference.md (section: "Session validity").
 SESSION_REMEMBER_ME_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 400
+SESSION_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 30
 UI_STATE_COOKIE_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 400
 
 # Runs created longer ago than this are login-only.

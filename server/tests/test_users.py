@@ -477,6 +477,7 @@ class TestUsers(UiUserTestCase):
         )
         self.assertEqual(response.status_code, 302)
 
+        csrf = test_support.extract_csrf_token(self.client.get("/user").text)
         response = self.client.post(
             "/logout",
             data={"csrf_token": csrf},

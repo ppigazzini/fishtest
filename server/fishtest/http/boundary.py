@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from fishtest.http.cookie_session import (
+    AUTHENTICATED_AT_KEY,
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
@@ -335,37 +336,33 @@ def _resolve_raw_request(request: object) -> Request | None:
     return raw_request
 
 
-def remember(
+def start_session(
     request: _SessionUser,
     username: str,
-    max_age: int | None = None,
+    password: str,
     *,
-    password: str | None = None,
-) -> list[tuple[str, str]]:
-    """Remember a user in the session and mark the cookie for persistence.
+    max_age: int | None = None,
+) -> None:
+    """Log a user in with a new session, which keeps nothing of the one before.
 
-    The password stamps the session, which ends when the password changes.
+    Whoever knew the session of the anonymous visitor, its CSRF token included,
+    learns nothing of the user's. The password stamps the session, which ends
+    when the password changes. `max_age` is the lifetime of a Remember me
+    login, whose cookie outlives the browser.
     """
     session_data = _resolve_session_data(request.session)
     if session_data is not None:
+        session_data.clear()
         session_data["user"] = username
-        if password is None:
-            session_data.pop(SESSION_STAMP_KEY, None)
-        else:
-            session_data[SESSION_STAMP_KEY] = password_stamp(
-                username,
-                password,
-            )
-        if max_age is None:
-            session_data.pop("remember_max_age", None)
-        else:
+        session_data[SESSION_STAMP_KEY] = password_stamp(username, password)
+        session_data[AUTHENTICATED_AT_KEY] = int(time.time())
+        if max_age is not None:
             session_data["remember_max_age"] = max_age
     request.remember = max_age is not None
     request.remember_max_age = max_age
     raw_request = _resolve_raw_request(request)
     if max_age is not None and raw_request is not None:
         mark_session_max_age(raw_request, max_age)
-    return []
 
 
 def forget(request: _SessionUser) -> list[tuple[str, str]]:
@@ -451,5 +448,5 @@ __all__ = [
     "csrf_or_403",
     "forget",
     "get_request_shim",
-    "remember",
+    "start_session",
 ]

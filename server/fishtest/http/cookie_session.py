@@ -10,11 +10,17 @@ import hashlib
 import hmac
 import os
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from fishtest.http.settings import AUTHENTICATION_SECRET, secret_value
+from fishtest.http.settings import (
+    AUTHENTICATION_SECRET,
+    SESSION_MAX_AGE_SECONDS,
+    SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
+    secret_value,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -23,6 +29,7 @@ if TYPE_CHECKING:
 
 SESSION_COOKIE_NAME: Final[str] = "fishtest_session"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
+AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
 INSECURE_DEV_ENV: Final[str] = "FISHTEST_INSECURE_DEV"
 # The shortest cookie signing secret outside development mode.
@@ -88,6 +95,40 @@ def session_matches_password(
         stamp.encode(),
         password_stamp(username, password).encode(),
     )
+
+
+def _login_time(session_data: Mapping[str, object]) -> int | None:
+    """Return when the session's user logged in, as an epoch time.
+
+    A session that does not say is measured from its creation, which comes
+    before its login.
+    """
+    login_time = session_data.get(AUTHENTICATED_AT_KEY)
+    if isinstance(login_time, int):
+        return login_time
+    created_at = session_data.get("created_at")
+    if not isinstance(created_at, str):
+        return None
+    try:
+        return int(datetime.fromisoformat(created_at).timestamp())
+    except ValueError:
+        return None
+
+
+def session_seconds_left(session_data: Mapping[str, object]) -> int:
+    """Return the seconds until the session's login ends, or 0 once it has.
+
+    The settings hold the lifetimes and not the cookie, so a shorter setting
+    ends the sessions that exist too.
+    """
+    login_time = _login_time(session_data)
+    if login_time is None:
+        return 0
+    lifetime = SESSION_MAX_AGE_SECONDS
+    remembered = session_data.get("remember_max_age")
+    if isinstance(remembered, int):
+        lifetime = min(remembered, SESSION_REMEMBER_ME_MAX_AGE_SECONDS)
+    return max(0, login_time + lifetime - int(time.time()))
 
 
 def _utc_now_iso() -> str:
@@ -199,6 +240,7 @@ def is_https(request: Request) -> bool:
 
 
 __all__ = [
+    "AUTHENTICATED_AT_KEY",
     "AUTHENTICATION_SECRET_MIN_LENGTH",
     "DEFAULT_SAMESITE",
     "INSECURE_DEV_ENV",
@@ -214,5 +256,6 @@ __all__ = [
     "mark_session_max_age",
     "password_stamp",
     "session_matches_password",
+    "session_seconds_left",
     "session_secret_key",
 ]

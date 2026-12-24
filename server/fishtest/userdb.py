@@ -14,13 +14,21 @@ from valgebra import ValidationError
 
 import fishtest.github_api as gh
 from fishtest.constants import API_TOKEN_SCOPES
-from fishtest.http.cookie_session import session_matches_password
+from fishtest.http.cookie_session import (
+    session_matches_password,
+    session_seconds_left,
+)
 from fishtest.http.settings import FAILED_LOGIN_BURST, FAILED_LOGIN_REFILL_S
 from fishtest.lru_cache import lru_cache
 from fishtest.schemas import api_token_schema, user_schema
 from fishtest.schemas import tests_repo as tests_repo_schema
 
 DEFAULT_MACHINE_LIMIT = 16
+
+
+def _quoted(username):
+    """Return a username a client sent as one short, escaped log field."""
+    return repr(username[:64])
 
 
 class FailedLogins:
@@ -71,7 +79,7 @@ class FailedLogins:
             while len(self._pairs) > self._max_pairs:
                 del self._pairs[next(iter(self._pairs))]
         if left < 1:
-            print(f"Login throttled: '{username}' from {address}", flush=True)
+            print(f"Login throttled: {_quoted(username)} from {address}", flush=True)
         return left < 1
 
     @staticmethod
@@ -196,7 +204,7 @@ class UserDb:
             return fail(
                 user_message="Invalid username or password.",
                 code="invalid_credentials",
-                log_message=f"Login failed (unknown user): '{username}'",
+                log_message=f"Login failed (unknown user): {_quoted(username)}",
             )
 
         if address is not None:
@@ -214,21 +222,21 @@ class UserDb:
             return fail(
                 user_message="Invalid username or password.",
                 code="invalid_credentials",
-                log_message=f"Login failed (wrong password): '{username}'",
+                log_message=f"Login failed (wrong password): {_quoted(username)}",
             )
 
         if user.get("blocked"):
             return fail(
                 user_message="Your account is blocked.",
                 code="blocked",
-                log_message=f"Login rejected (account blocked): '{username}'",
+                log_message=f"Login rejected (account blocked): {_quoted(username)}",
             )
 
         if user.get("pending"):
             return fail(
                 user_message="Your account is pending approval.",
                 code="pending",
-                log_message=f"Login rejected (pending approval): '{username}'",
+                log_message=f"Login rejected (pending approval): {_quoted(username)}",
             )
 
         return {"username": username, "authenticated": True}
@@ -321,11 +329,13 @@ class UserDb:
         return _api_token_scopes(self._login_state(username))
 
     def is_current_session(self, session_data, username):
-        """Report whether a session belongs to an active user and current password.
+        """Report whether a session is in its lifetime, its user and password current.
 
         A session without a stamp fails this, so it cannot outlive a password change
         that happened before its next use.
         """
+        if not session_seconds_left(session_data):
+            return False
         user = self._login_state(username)
         if user is None or user.get("blocked") or user.get("pending"):
             return False
