@@ -49,7 +49,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/` | GET | `home` | -- | Redirects to `/tests` (direct) |
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
 | `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
-| `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link; always redirects |
+| `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link, and redirects |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account after the password |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
@@ -415,14 +415,22 @@ and the `Max-Age` of a Remember me cookie is the time left. A session with no
 `authenticated_at` counts from its `created_at`, and one with neither counts as
 logged out.
 
-Two limits differ from
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
-2.1.3: a Remember me login outlasts the 30 days it recommends, and no session
-ends for inactivity.
+2.1.3, recommends a login of 30 days or less, and requires no end for
+inactivity. A Remember me login outlasts that on the user's request: it takes
+the 400 days browsers keep a cookie at most
+([RFC 6265bis](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis),
+section 5.5). A password change or a block still ends it at once, and the server
+asks for the password again before it changes one or gives new access.
 
 A login stamps the session with an HMAC of the username and password, under a
 key [derived](deployment.md#secrets) from the cookie signing secret. The cookie
 is signed and not encrypted, so it carries the stamp and not the password.
+
+The cookie does carry the username and, until the next page shows it, a message
+that can name a GitHub account. NIST SP 800-63B-4, section 5.1.1, keeps personal
+data out of a cookie. `HttpOnly` and the `__Host-` name hide these from scripts
+and other hosts, and not from whoever reads the browser's storage.
 
 A GitHub login lasts 30 days, with Remember me too. It stamps the session with
 the password as well, and with an HMAC of the link's random id and the client
@@ -444,9 +452,15 @@ browser that made the change stays logged in. A password written directly to the
 database ends all of them. The session of a blocked, pending or removed user, and
 a session with no stamp, also count as logged out.
 
+A user can have any number of sessions, and the server keeps no list of them:
+each lives in its cookie. No page shows a user's other sessions, and a password
+change is the way to end them.
+
 Logging out clears the cookie in that browser. It does not end a copy of the
 cookie held elsewhere, which stays valid until the password changes or its
-lifetime ends.
+lifetime ends. A page still loading in another tab returns the session it began
+with, and so undoes the logout. The callback of GitHub can load for
+`GITHUB_LOGIN_DEADLINE_S` seconds and more.
 
 ### Per-request overrides
 
@@ -505,7 +519,8 @@ cookie, from `X-Forwarded-Proto` first. The names without the prefix:
 - `login_remember_me` is written by `POST /login` and mirrored by
    `static/js/application.js` through the shared browser cookie helper when the
    checkbox changes. It keeps the login form's explicit opt-out state across
-   browser restarts without changing the signed auth-cookie lifetime.
+   browser restarts. A GitHub login reads it to decide whether its session
+   cookie outlives the browser.
 - `master_only` is mirrored by the shared checkbox-cookie handler in
    `static/js/application.js` using `data-ui-cookie-*` attributes from
    `nns_content_fragment.html.j2`. The `/nns` form also submits an explicit
@@ -797,8 +812,8 @@ password.
 Every session of the user shows a notice of each change of the link on every
 page, until that session dismisses it. A new login shows the changes of the last
 `GITHUB_NOTICE_DAYS`. The account page, the user's own and an approver's view of
-it, lists the changes for `GITHUB_EVENTS_KEPT_DAYS`. The settings are in
-`http/settings.py`.
+it, lists the newest 20 changes, and the server deletes each after
+`GITHUB_EVENTS_KEPT_DAYS`. The settings are in `http/settings.py`.
 
 The server sends no mail, so a notice reaches the user only on the site.
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section

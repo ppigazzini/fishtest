@@ -88,6 +88,12 @@ from it with HMAC-SHA256, so what one key signs is valid for no other use:
 | `fishtest password stamp` | HMAC-SHA256 of the username and password a login stamps on its session |
 | `fishtest GitHub stamp` | HMAC-SHA256 of the link id and client secret a GitHub login stamps on its session |
 
+One key has another source. The random `link_id` of each GitHub link keys the
+HMAC-SHA256 of the username and password in its `password_bind`, which ends the
+link with the password. A new cookie signing secret therefore ends no link. The
+two are in one document, so a copy of the database can test guesses of a
+password against it.
+
 In production, keep each secret encrypted in `/etc/credstore.encrypted`, a
 directory only root reads, and out of the unit and its environment:
 `systemctl show` and the unit file show every `Environment=` line to any local
@@ -183,10 +189,32 @@ To replace the client secret, generate a second one, encrypt it in place of the
 first, restart the instances, and delete the first at GitHub. A new client
 secret ends every session of a GitHub login.
 
-The server stores the GitHub id and login of a linked account and no token of
-GitHub. The log names the user, the id and the login at each change of a link,
-the user, method and client address at each login, and the client address of an
-authorization that failed.
+The server stores no token of GitHub, and of an account its id and login:
+
+| Collection | Kept |
+|------------|------|
+| `github_links` | until the link [ends](ui-reference.md#github-account) |
+| `github_pending_links` | 10 minutes, for an account that waits for the password or the signup form |
+| `github_events` | 365 days after a change of a link |
+
+Removing a user deletes all three. The backup of `utils/backup.sh` holds them.
+
+### Logs of logins
+
+| Log | What it says of a login |
+|-----|-------------------------|
+| Journal of `fishtest@` | the user, method and client address of each login; the username, reason and address of each refused one; the user and the GitHub id and login at each change of a link, and at a login with an account linked to no user |
+| nginx `access.log` and `error.log` | the address and request line of each request; for the callback of GitHub the path alone, without the code |
+
+No line holds a password, a token, a secret or a code of GitHub. Root and the
+members of the groups `adm` and `systemd-journal` read the journal, and root and
+`adm` the logs of nginx.
+
+By default the journal deletes its oldest entries by size and not by age. To
+keep addresses no longer than a number of days, set `MaxRetentionSec=` in
+`/etc/systemd/journald.conf` and restart `systemd-journald`. The number after
+`rotate` in `/etc/logrotate.d/nginx` does the same for the logs of nginx, which
+rotate each day.
 
 ### After a leak
 
