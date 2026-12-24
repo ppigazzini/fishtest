@@ -1165,6 +1165,12 @@ class TestSignup(GitHubTestCase):
         captcha = mock.patch.dict("os.environ", {"FISHTEST_CAPTCHA_SECRET": "x"})
         captcha.start()
         self.addCleanup(captcha.stop)
+        # The form looks up the domain of the address, and example.com has no mail.
+        email = mock.patch(
+            "fishtest.views.email_valid", side_effect=lambda address: (True, address)
+        )
+        email.start()
+        self.addCleanup(email.stop)
 
     def begin(self, client=None, **answer):
         client = client or self.visitor
