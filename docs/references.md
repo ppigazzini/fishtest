@@ -643,6 +643,7 @@ validation fails.
 | `test_kvstore.py` | Key-value store behavior |
 | `test_lru_cache.py` | LRU cache storage, eviction, and decorator behavior |
 | `test_github_api.py` | GitHub API helpers |
+| `test_github_login.py` | The GitHub flow, linking and unlinking an account, and the notices |
 | `test_delta_update_users.py` | Monthly contributor stats rebuild helpers |
 | `test_http_open_graph.py` | Open Graph metadata helpers |
 | `test_http_ui_cookies.py` | Browser-readable UI cookie helpers |

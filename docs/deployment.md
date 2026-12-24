@@ -34,6 +34,8 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 | `FISHTEST_JINJA_TEMPLATES_DIR` | No | auto | Override Jinja2 templates directory |
 | `FISHTEST_STATIC_DIR` | No | the package's `static/` | Override the directory mounted at `/static` |
 | `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit, when its credential holds none |
+| `FISHTEST_GITHUB_CLIENT_ID` | No | -- | Client id of the [GitHub App](#github-app). It is public. Linking GitHub accounts needs it, the client secret and `FISHTEST_URL`; without any of them it is off |
+| `FISHTEST_GITHUB_CLIENT_SECRET` | No | -- | Client secret of the GitHub App, when its credential holds none |
 | `OPENAPI_URL` | No | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` (development-only) |
 | `MCP_PATH` | No | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
 | `UVICORN_WORKERS` | No | -- | On the primary, an integer other than `1` stops the server at startup |
@@ -63,6 +65,7 @@ variable, which tests and local runs set.
 | Cookie signing secret | `fishtest.authentication-secret` | `FISHTEST_AUTHENTICATION_SECRET` | Yes |
 | reCAPTCHA secret key | `fishtest.captcha-secret` | `FISHTEST_CAPTCHA_SECRET` | For signup |
 | GitHub token | `fishtest.gh-token` | `GH_TOKEN` | No |
+| GitHub App client secret | `fishtest.github-client-secret` | `FISHTEST_GITHUB_CLIENT_SECRET` | No |
 
 An instance does not start without the cookie signing secret. systemd stops it
 with status `243/CREDENTIALS` when the credential is missing or does not
@@ -146,6 +149,40 @@ sudo systemctl daemon-reload
 sudo systemctl restart fishtest@{8000..8003}
 sudo rm /etc/fishtest/secrets.env && sudo rmdir /etc/fishtest
 ```
+
+## GitHub App
+
+Users [link a GitHub account](ui-reference.md#github-account) through a GitHub
+App that asks for no permission. Register one app per site, under GitHub's
+Developer settings, with:
+
+| Setting | Value |
+|---------|-------|
+| Homepage URL | the site's `FISHTEST_URL` |
+| Callback URL | `FISHTEST_URL` and `/login/github/callback`; one URL, without wildcard matching |
+| Expire user authorization tokens | on |
+| Request user authorization (OAuth) during installation | off |
+| Enable Device Flow | off |
+| Webhook, Active | off |
+| Permissions | none |
+| Where can this GitHub App be installed? | Any account |
+
+Generate one client secret and no private key. Encrypt the secret as the
+credential `fishtest.github-client-secret`, on the host that uses it:
+
+```bash
+read -rsp 'GitHub client secret: ' value && printf '%s' "$value" | sudo systemd-creds encrypt --name=fishtest.github-client-secret - /etc/credstore.encrypted/fishtest.github-client-secret; unset value
+```
+
+Set `Environment="FISHTEST_GITHUB_CLIENT_ID=..."` in the unit, create the
+[indexes](#database-indexes), then reload systemd and restart the instances.
+
+To replace the client secret, generate a second one, encrypt it in place of the
+first, restart the instances, and delete the first at GitHub.
+
+The server stores the GitHub id and login of a linked account and no token of
+GitHub. The log names the user, the id and the login at each change of a link,
+and the user and client address of an authorization that failed.
 
 ## Primary / secondary instance model
 
@@ -365,6 +402,17 @@ The `api_tokens` collection needs this before API tokens are used. Without the
 indexes each token lookup scans the collection, one token per user and scope
 is not enforced, and expired tokens stay in the collection.
 
+Linking GitHub accounts uses three collections:
+
+```bash
+.venv/bin/python utils/create_indexes.py github_links github_pending_links github_events
+```
+
+Without the indexes a user can end up with two links, each page of a logged-in
+user scans `github_events`, and expired documents stay in the last two. A GitHub
+account is linked to one user with or without them, because its id is the key of
+the link.
+
 ## MongoDB hardening
 
 Fishtest runs no server-side JavaScript, so disable it in `mongod.conf`. Any
@@ -528,6 +576,13 @@ log_format mcp '$remote_addr [$time_local] "$request_method $uri $server_protoco
                '$status $body_bytes_sent "$http_mcp_method" "$http_mcp_name" '
                '"$http_mcp_protocol_version" "$http_user_agent" $upstream_response_time';
 
+# The GitHub callback: a rate limit per client address, and a log without the
+# query string, which holds a one-time code (see its location below).
+limit_req_zone $binary_remote_addr zone=github:10m rate=1r/s;
+
+log_format path_only '$remote_addr [$time_local] "$request_method $uri $server_protocol" '
+                     '$status $body_bytes_sent "$http_user_agent" $upstream_response_time';
+
 server {
     listen      443 ssl;
     listen [::]:443 ssl;
@@ -683,6 +738,32 @@ server {
         proxy_redirect           off;
 
         proxy_pass               http://backend_8000;
+    }
+
+    # GitHub's answer to a user, who comes back from GitHub: a location of its
+    # own, so a gate on `location /` never holds the page with the code in its
+    # address. The access log takes the path alone. Each line of the error log
+    # names a request with its query, so a refused or failed one is not there.
+    location = /login/github/callback {
+        limit_req                zone=github burst=10 nodelay;
+        limit_req_status         429;
+        access_log               /var/log/nginx/access.log path_only;
+        error_log                /var/log/nginx/error.log crit;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       60s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8001;
     }
 
     # The MCP endpoint and its server card, on 8002. A location of their own,

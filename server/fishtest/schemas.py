@@ -423,6 +423,58 @@ api_token_schema = Validator(
     }
 )
 
+# GitHub gives an account a positive id for good and a login its owner can
+# change. A login that an enterprise manages holds an underscore.
+github_id = Validator(Annotated[int, not_bool, at.Gt(0), at.Lt(2**63)])
+github_login = Validator(Annotated[str, Regex(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}")])
+
+# What GitHub answers to a code and to a token. It adds fields over time.
+github_token_schema = open_record(
+    {
+        "access_token": Annotated[str, Regex(r"[!-~]{1,1024}")],
+        "token_type": Annotated[str, Regex(r"(?i:bearer)")],
+    }
+)
+github_account_schema = open_record({"id": github_id, "login": github_login})
+
+# The GitHub account linked to a user. The GitHub id is the key, so an account is
+# linked to one user at most.
+github_link_schema = Validator(
+    {
+        "_id": github_id,
+        "login": github_login,
+        "user_id": ObjectId,
+        "link_id": Annotated[str, Regex(r"[0-9a-f]{32}")],
+        "password_bind": Annotated[str, Regex(r"[0-9a-f]{64}")],
+        "linked_at": datetime_utc,
+    }
+)
+
+# A GitHub account that waits for the password of the user who authorized it.
+github_pending_link_schema = Validator(
+    {
+        "_id": Annotated[str, Regex(r"[0-9a-f]{32}")],
+        "github_id": github_id,
+        "login": github_login,
+        "user_id": ObjectId,
+        "expires_at": datetime_utc,
+    }
+)
+
+GITHUB_EVENT_KINDS = ("linked", "unlinked", "removed", "password_changed")
+
+github_event_schema = Validator(
+    {
+        "_id?": ObjectId,
+        "user_id": ObjectId,
+        "kind": Literal[GITHUB_EVENT_KINDS],
+        "github_id": github_id,
+        "login": github_login,
+        "at": datetime_utc,
+        "expires_at": datetime_utc,
+    }
+)
+
 kvstore_schema = Validator(
     {
         "_id": str,

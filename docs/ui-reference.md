@@ -48,6 +48,8 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 |------|-----------|---------|----------|-------|
 | `/` | GET | `home` | -- | Redirects to `/tests` (direct) |
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
+| `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer (see [GitHub account](#github-account)); always redirects |
+| `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account after the password |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
 | `/tests` | GET | `tests` | `tests.html.j2` | Main dashboard; for a logged-in user, page 1 live run tables poll the same route via `?live=run_tables` |
@@ -69,8 +71,8 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/actions` | GET | `actions` | `actions.html.j2` | Full page plus htmx content fragment; full-page responses render route-specific Open Graph metadata that preserves the current query string in `og:url` and summarizes the first visible action row |
 | `/contributors` | GET | `contributors` | `contributors.html.j2` | HX: `contributors_content_fragment`; paginated (100/page) |
 | `/contributors/monthly` | GET | `contributors_monthly` | `contributors.html.j2` | HX: `contributors_content_fragment`; paginated (100/page) |
-| `/user/{username}` | GET, POST | `user` | `user.html.j2` | CSRF; manages the API tokens when `{username}` is the logged-in user; an approver sees and revokes another user's tokens |
-| `/user` | GET, POST | `user` | `user.html.j2` | CSRF; manages the API tokens |
+| `/user/{username}` | GET, POST | `user` | `user.html.j2` | CSRF; manages the API tokens and the GitHub link when `{username}` is the logged-in user; an approver sees and ends another user's |
+| `/user` | GET, POST | `user` | `user.html.j2` | CSRF; manages the API tokens and the GitHub link |
 | `/user_management` | GET | `user_management` | `user_management.html.j2` | HX: `user_management_content_fragment` |
 | `/user_management/pending_count` | GET | `user_management_pending_count` | `pending_users_nav_fragment.html.j2` | Sidebar status fragment; the stable wrapper and, for a logged-in user, the poll triggers live in `base.html.j2`. This route returns only the `Users` anchor HTML, and `204` for an anonymous request |
 | `/workers/{worker_name}` | GET, POST | `workers` | `workers.html.j2` | CSRF; HX: `workers_content_fragment` |
@@ -394,6 +396,9 @@ Cookie ownership is split intentionally:
 | `remember_max_age` | int | Lifetime in seconds of a "remember me" login |
 | `password_stamp` | string | Stamp of the password the user logged in with |
 | `authenticated_at` | int | Epoch time of the login |
+| `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
+| `github_pending` | string | Key of the GitHub account that waits for the password |
+| `github_notices_seen` | int | Time in milliseconds of the newest GitHub notice dismissed |
 
 ### Session validity
 
@@ -672,6 +677,51 @@ button, which ends every token of the user, without a password and without a
 way to create a token. The server log names the approver.
 The [API reference](api-reference.md#api-tokens) holds the header contract
 and what revokes a token.
+
+### GitHub account
+
+A user links a GitHub account to their fishtest account on `/user`. The section
+is there when the server has the settings of a
+[GitHub App](deployment.md#github-app).
+
+1. "Link GitHub account" on `/user` stores a flow in the session and redirects
+   to GitHub: the OAuth 2.0 authorization code flow with PKCE
+   ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)). A flow holds a random
+   `state`, a random verifier and the user's name, works once, and lasts 15
+   minutes. GitHub asks which account to use.
+2. `GET /login/github/callback` accepts an answer only with the `state` of a
+   flow in the same session, started by the same user. The server exchanges the
+   code, reads the account's id and login, and drops the tokens GitHub issues.
+   Nothing is linked yet.
+3. `/login/github/link` names the GitHub account and asks for the fishtest
+   password, for `GITHUB_PENDING_LINK_MINUTES`. A wrong password counts as a
+   failed login. The right one makes the link.
+
+The GitHub id identifies the account, since its owner can change the login.
+Pages show both, as in "octocat (id 583231)". A GitHub account is linked to one
+user, and a user to one GitHub account. An email address links nothing: equal
+addresses do not prove one owner.
+
+A link ends when:
+
+- the user unlinks it, with the password;
+- the password changes, on `/user` or by a write to the database, because
+  whoever knew the old password could have made the link;
+- an approver removes it on the user's page, or blocks or unblocks the user;
+- the user is removed.
+
+Every session of the user shows a notice of each change of the link on every
+page, until that session dismisses it. A new login shows the changes of the last
+`GITHUB_NOTICE_DAYS`. The account page, the user's own and an approver's view of
+it, lists the changes for `GITHUB_EVENTS_KEPT_DAYS`. The settings are in
+`http/settings.py`.
+
+The server sends no mail, so a notice reaches the user only on the site.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
+4.6, asks for a notification to an address of the user.
+
+Without the settings of a GitHub App the two routes answer 404 and the pages
+show no section and no notice. An approver still sees a link and can remove it.
 
 ### Access control
 

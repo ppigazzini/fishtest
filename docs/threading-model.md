@@ -111,6 +111,7 @@ Async generators that yield chunks, with each chunk read in the threadpool.
 | `_dispatch_view()` | `[LOOP]` | Form parsing, CSRF check, login gate, then `run_in_threadpool` |
 | All UI view handler bodies (every route except direct `home`) | `[THREAD]` | Via `_dispatch_view` |
 | Template rendering | `[THREAD]` | Pages: `_dispatch_view` renders the route's `renderer` in its own `run_in_threadpool` call after the handler returns; fragments: `_render_hx_fragment` renders inside the handler body |
+| `github_callback` | `[THREAD]` | Two calls to GitHub, bounded by the [GitHub callback cap](#github-callback-cap) |
 | Anonymous list snapshots | `[THREAD]` | One read per `ANONYMOUS_LIST_TTL_S`; requests that arrive during the read hold their thread until it ends |
 
 ### Error handlers (`http/errors.py`, `http/ui_errors.py`)
@@ -299,3 +300,16 @@ cap.
 
 The cap is per instance, not per client. Per-client limits belong to the
 reverse proxy, which sees the client address first.
+
+## GitHub callback cap
+
+`GET /login/github/callback` makes two calls to GitHub in one threadpool token.
+An instance makes them for at most `GITHUB_LOGIN_CALLS_MAX` (8) callbacks at
+once. The gate is non-blocking: a callback past the cap sends the user back
+with a message to try again, and holds no token while GitHub is slow.
+
+Each read of the socket times out after 3 seconds, and both calls together have
+`GITHUB_LOGIN_DEADLINE_S` (10) seconds, checked after each read, so a body that
+trickles in ends too. Name resolution has no timeout; there the cap is the
+bound. An answer longer than 64 KiB is refused, a redirect is not followed, and
+nothing is retried.

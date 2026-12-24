@@ -83,6 +83,7 @@ Every template receives these keys from `build_template_context()`:
 | `pending_users_count` | int | Pending-user count used by the sidebar `Users` link; `0` for an anonymous client |
 | `static_url` | callable | `static_url(path)` function |
 | `flash` | dict | `{"error": [...], "warning": [...], "info": [...]}` |
+| `github_notices` | callable | Returns the undismissed changes of the user's GitHub link, `{"events": [...], "newest": int}`, or `None`; it reads MongoDB, so only `base.html.j2` calls it |
 | `urls` | dict | Navigation URLs (see below) |
 
 ## Page metadata contract
@@ -248,7 +249,7 @@ Known limitations:
 
 ## Template catalog
 
-The live template inventory contains **54** Jinja templates:
+The live template inventory contains **56** Jinja templates:
 
 - **1** base layout template
 - **19** full-page templates that extend `base.html.j2`
@@ -266,6 +267,7 @@ The live template inventory contains **54** Jinja templates:
 |----------|---------|
 | `actions.html.j2` | Paginated action log |
 | `contributors.html.j2` | Contributor leaderboard (all-time and monthly) |
+| `github_link.html.j2` | Password form that links a GitHub account |
 | `login.html.j2` | Login form |
 | `nn_upload.html.j2` | Neural network upload form |
 | `nns.html.j2` | Neural network listing with pagination |
@@ -296,6 +298,7 @@ fragments; others are shared partials included by page or fragment templates.
 | `contributors_content_fragment.html.j2` | htmx content fragment | Swaps `#contributors-content`; includes hidden-input OOB sync |
 | `contributors_rows_fragment.html.j2` | shared row partial | Included by `contributors_content_fragment.html.j2` |
 | `tests_run_tables_fragment.html.j2` | OOB poll fragment | Shared run-table OOB payload for `/tests?live=run_tables` and `/tests/user/{username}?live=run_tables` |
+| `github_macros.html.j2` | macros | Name a GitHub account and word a change of its link |
 | `elo_results.html.j2` | shared display partial | Included where ELO summary markup is rendered |
 | `elo_results_fragment.html.j2` | shared OOB partial | Included by `tests_view_detail_fragment.html.j2` for live ELO summary, status, and task-total updates |
 | `homepage_stats_fragment.html.j2` | OOB summary fragment | Updates homepage stat targets |
@@ -406,6 +409,13 @@ Included as a partial within run display templates.
 | `run` | dict | The run whose results are shown |
 | `show_gauge` | bool, optional | Render the live ELO gauge; default `false` |
 | `results_info` | dict, optional | Formatted results; default `format_results(run)` |
+
+### `github_link.html.j2`
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `github_id` | int | Id of the GitHub account to link |
+| `github_login` | string | Its login |
 
 ### `login.html.j2`
 
@@ -927,6 +937,7 @@ Rendered structure:
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |
 | `api_token_lifetimes` | tuple of int, the lifetimes in days a new token can have |
 | `api_token_default_lifetime` | int, the lifetime selected first |
+| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`) or `None`; `events`, the changes of the link, the newest first |
 
 Tests repository contract:
 

@@ -10,6 +10,7 @@ _GET_ONLY_ROUTES = {
     "/actions",
     "/contributors",
     "/contributors/monthly",
+    "/login/github/callback",
     "/nns",
     "/rate_limits",
     "/rate_limits/server",
@@ -30,6 +31,7 @@ _GET_ONLY_ROUTES = {
 
 _DUAL_METHOD_ROUTES = {
     "/login",
+    "/login/github/link",
     "/signup",
     "/tests/run",
     "/upload",

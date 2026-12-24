@@ -41,12 +41,13 @@ server/
 |   |-- spsa_workflow.py     -- Pure classic SPSA lifecycle helpers
 |   |-- spsa_handler.py      -- SPSA worker orchestration, request/update flow, history buffering
 |   |-- github_api.py        -- GitHub integration (commit metadata, branch resolution)
+|   |-- github_login.py      -- GitHub account of a browser (OAuth code flow with PKCE)
 |   |-- util.py              -- Shared utilities (formatting, validation helpers)
 |   |-- constants.py         -- Shared constants (supported compilers and architectures)
 |   |-- __init__.py          -- Minimal package init
 |   |-- http/                -- HTTP support modules
 |   |-- mcp/                 -- MCP endpoint (served where MCP_PATH is set)
-|   |-- templates/           -- Jinja2 templates (54 files, .html.j2)
+|   |-- templates/           -- Jinja2 templates (56 files, .html.j2)
 |   |-- static/              -- Static assets (JS, CSS, images)
 |   `-- stats/               -- Statistical computation modules
 |-- tests/                   -- Focused unit and HTTP contract tests

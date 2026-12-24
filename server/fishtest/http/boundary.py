@@ -18,12 +18,15 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 from fastapi import HTTPException
 from starlette.requests import Request
 
+from fishtest.github_login import github_app
 from fishtest.http.cookie_session import (
     AUTHENTICATED_AT_KEY,
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
     authenticated_user_from_data,
+    epoch_milliseconds,
+    github_notices_since,
     mark_session_force_clear,
     mark_session_max_age,
     password_stamp,
@@ -384,6 +387,23 @@ def build_template_context(
         return session.pop_flash(queue)
 
     user = authenticated_user(session)
+
+    def _github_notices() -> dict[str, object] | None:
+        # Called by the full page alone, off the event loop, as it reads MongoDB.
+        if not user or github_app() is None:
+            return None
+        try:
+            userdb = get_userdb(request)
+        except DependencyNotInitializedError:
+            return None
+        events = userdb.get_github_events(
+            user,
+            since=github_notices_since(session.data),
+        )
+        if not events:
+            return None
+        return {"events": events, "newest": epoch_milliseconds(events[0]["at"])}
+
     pending_users_count = 0
     try:
         if user:
@@ -399,6 +419,7 @@ def build_template_context(
             "warning": _pop_flash_list("warning"),
             "info": _pop_flash_list(),
         },
+        "github_notices": _github_notices,
         "open_graph": default_open_graph(str(request.url)),
         "pending_users_count": pending_users_count,
         "static_url": static_url,

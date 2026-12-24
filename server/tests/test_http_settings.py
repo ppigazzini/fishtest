@@ -10,6 +10,7 @@ from fishtest.http.settings import (
     AUTHENTICATION_SECRET,
     CAPTCHA_SECRET,
     GH_TOKEN,
+    GITHUB_CLIENT_SECRET,
     HTMX_INPUT_CHANGED_DELAY_MS,
     SECRETS,
     TASK_SEMAPHORE_SIZE,
@@ -147,7 +148,8 @@ class SecretValueTests(unittest.TestCase):
     def test_credentials_share_the_unit_import_prefix(self):
         # The unit imports the optional credentials with one glob, fishtest.*.
         self.assertEqual(
-            set(SECRETS), {AUTHENTICATION_SECRET, CAPTCHA_SECRET, GH_TOKEN}
+            set(SECRETS),
+            {AUTHENTICATION_SECRET, CAPTCHA_SECRET, GH_TOKEN, GITHUB_CLIENT_SECRET},
         )
         names = [secret.credential for secret in SECRETS]
         self.assertEqual(len(set(names)), len(names))
