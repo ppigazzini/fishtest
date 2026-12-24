@@ -721,8 +721,10 @@ Another GitHub account returns to the form and waits for
 `GITHUB_PENDING_LINK_MINUTES`. The form names it beside a checkbox, and fills
 in the username when the GitHub login is a valid one. The visitor chooses the
 password, which the worker needs, types an email address and passes the
-captcha. With the box checked, the new user has the link from the start. When
-the GitHub account no longer waits, the form reports it and creates no user.
+captcha. With the box checked, the new user has the link from the start. An
+error of the form keeps the username and the box as the visitor left them. When
+the GitHub account no longer waits, or another one waits than the form named,
+the form reports it and creates no user.
 
 An approver accepts the user as any other, and sees the GitHub account on the
 user's page. Until then both logins refuse the user.
@@ -769,7 +771,8 @@ A [registration](#registration-with-github) can make the link too. On `/user`:
    Nothing is linked yet.
 3. `/login/github/link` names the GitHub account and asks for the fishtest
    password, for `GITHUB_PENDING_LINK_MINUTES`. A wrong password counts as a
-   failed login. The right one makes the link.
+   failed login. The right one links the account the page named, and no other
+   that a second tab brought since.
 
 The GitHub id identifies the account, since its owner can change the login.
 Pages show both, as in "octocat (id 583231)". A GitHub account is linked to one

@@ -16,6 +16,7 @@
 
   <form id="github_link_form" action="/login/github/link" method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="github_id" value="{{ github_id }}">
     <div class="input-group mb-3">
       <div class="form-floating">
         <input

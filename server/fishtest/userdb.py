@@ -164,6 +164,9 @@ def _hash_api_token(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+GITHUB_REQUEST_EXPIRED = "The GitHub request has expired. Try again."
+
+
 def _is_active(user):
     return not (user is None or user.get("blocked") or user.get("pending"))
 
@@ -495,24 +498,33 @@ class UserDb:
         )
 
     def confirm_github_link(self, username, password, key, *, signup=False):
-        """Link the GitHub account that waits under `key`, and report whether it did.
+        """Link the GitHub account that waits under `key`, or return why it did not.
 
         `password` is the one the user confirmed: the link ends with it. `signup`
-        takes the account that waited for the user to sign up. False when none
-        waits, or when the account or the user has a link.
+        takes the account that waited for the user to sign up. Return None for a
+        link made, and otherwise the message for the user.
         """
         pending = self.proposed_github_link(None if signup else username, key)
         if (
             pending is None
             or not self.github_pending_links.delete_one({"_id": key}).deleted_count
-            or self.github_link(username) is not None
         ):
-            return False
+            return GITHUB_REQUEST_EXPIRED
+        user = self._login_state(username)
+        if user is None:
+            return GITHUB_REQUEST_EXPIRED
+        if self.github_link(username) is not None:
+            return "Not linked: your account has a GitHub account. Unlink it first."
+        if self.github_links.find_one({"_id": pending["github_id"]}) is not None:
+            return (
+                f"Not linked: the GitHub account {pending['login']} is linked to "
+                "another user. Unlink it there first."
+            )
         link_id = secrets.token_hex(16)
         link = {
             "_id": pending["github_id"],
             "login": pending["login"],
-            "user_id": self._login_state(username)["_id"],
+            "user_id": user["_id"],
             "link_id": link_id,
             "password_bind": _password_bind(link_id, username, password),
             "linked_at": datetime.now(UTC),
@@ -524,13 +536,13 @@ class UserDb:
             self.github_links.insert_one(link)
         except DuplicateKeyError:
             self.github_events.delete_one({"_id": event})
-            return False
+            return "Not linked: another request was faster. Look at your account page."
         print(
             f"GitHub account linked to user: {username}, "
             f"id: {link['_id']}, login: {link['login']}",
             flush=True,
         )
-        return True
+        return None
 
     def github_link(self, username):
         """Return the GitHub link of a user, or None."""

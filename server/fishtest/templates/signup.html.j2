@@ -130,8 +130,8 @@
           class="form-check-input"
           id="link_github"
           name="link_github"
-          value="1"
-          checked
+          value="{{ github_pending.github_id }}"
+          {% if github_link_checked %}checked{% endif %}
         >
         <label class="form-check-label" for="link_github">
           Link the GitHub account
