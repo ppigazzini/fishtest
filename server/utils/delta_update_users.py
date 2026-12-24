@@ -298,7 +298,7 @@ def cleanup_users(rundb: RunDb) -> None:
             u["groups"].remove("group:admins")
             update = True
         if update:
-            rundb.userdb.save_user(u)
+            rundb.userdb.save_user(u, "groups")
         if "registration_time" not in u or u["registration_time"] < now - timedelta(
             days=28,
         ):

@@ -2184,7 +2184,7 @@ def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
         request.session.data.pop(_GITHUB_PENDING_KEY, None)
         return _to_profile(request, "The GitHub request has expired. Try again.")
     if request.method == "POST":
-        user_data = request.userdb.get_user(userid)
+        user_data = request.userdb.read_user(userid)
         password = _form_string_value(request.POST, "password").strip()
         if _confirm_password(request, user_data, password):
             del request.session.data[_GITHUB_PENDING_KEY]
@@ -2259,7 +2259,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         request.session.flash("You cannot inspect users", "error")
         return home(request)
 
-    user_data = request.userdb.get_user(user_name)
+    user_data = request.userdb.read_user(user_name)
     if user_data is None:
         raise StarletteHTTPException(status_code=404)
     if "github" in request.POST:
@@ -2274,6 +2274,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     elif "user" in request.POST:
         if profile:
             password_changed = False
+            changed = ["tests_repo"]
             old_password = _form_string_value(request.POST, "old_password").strip()
             new_password = _form_string_value(request.POST, "password").strip()
             new_password_verify = _form_string_value(request.POST, "password2").strip()
@@ -2293,6 +2294,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                     )
                     if strong_password:
                         user_data["password"] = new_password
+                        changed.append("password")
                         password_changed = True
                     else:
                         request.session.flash(password_err, "error")
@@ -2324,8 +2326,9 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                     )
                     return home(request)
                 user_data["email"] = validated_email
+                changed.append("email")
                 request.session.flash("Success! Email updated")
-            request.userdb.save_user(user_data)
+            request.userdb.save_user(user_data, *changed)
             if password_changed:
                 request.session.flash("Success! Password updated")
                 # Whoever knew the old password could have made the token.
@@ -2351,7 +2354,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             request.userdb.revoke_api_token(user_name)
             request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
             request.userdb.clear_cache()
-            request.userdb.save_user(user_data)
+            request.userdb.save_user(user_data, "blocked")
             request.actiondb.block_user(
                 username=userid,
                 user=user_name,
@@ -2362,7 +2365,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             request.userdb.clear_cache()
             if request.POST["pending"] == "0":
                 user_data["pending"] = False
-                request.userdb.save_user(user_data)
+                request.userdb.save_user(user_data, "pending")
                 request.actiondb.accept_user(
                     username=userid,
                     user=user_name,

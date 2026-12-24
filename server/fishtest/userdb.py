@@ -645,11 +645,9 @@ class UserDb:
             return groups
 
     def add_user_group(self, username, group):
-        user = self.get_user(username)
+        user = self.read_user(username)
         user["groups"].append(group)
-        validate_user(user)
-        self.users.replace_one({"_id": user["_id"]}, user)
-        self.clear_cache()
+        self.save_user(user, "groups")
 
     def create_user(self, username, password, email, tests_repo):
         try:
@@ -675,11 +673,30 @@ class UserDb:
         except Exception:
             return None
 
-    def save_user(self, user):
+    def read_user(self, username):
+        """Return a user from the database, for a caller that changes it.
+
+        `get_user()` returns the document of the cache, up to two minutes old and
+        shared by every request.
+        """
+        return self.users.find_one({"username": username})
+
+    def save_user(self, user, *fields):
+        """Write the named fields of a user, or the whole user without a name.
+
+        The database can hold a newer password than `user`, and a whole user
+        writes the older one back.
+        """
         if "tests_repo" in user:
             user["tests_repo"] = gh.canonicalize_repo_url(user["tests_repo"])
         validate_user(user)
-        self.users.replace_one({"_id": user["_id"]}, user)
+        if fields:
+            self.users.update_one(
+                {"_id": user["_id"]},
+                {"$set": {field: user[field] for field in fields}},
+            )
+        else:
+            self.users.replace_one({"_id": user["_id"]}, user)
         self.clear_cache()
 
     def save_tests_repo(self, username, tests_repo):
