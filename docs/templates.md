@@ -557,6 +557,7 @@ Reusable partial included by other templates.
 | `VALID_USERNAME_PATTERN` | string | Pattern of the username field |
 | `github_signup` | bool | Whether the server has a GitHub App |
 | `github_pending` | dict or `None` | GitHub account that waits for the form (`github_id`, `login`) |
+| `github_link_checked` | bool | Whether the box that links the account is checked |
 | `github_username` | string | Username to fill in, or empty |
 
 ### `sprt_calc.html.j2`

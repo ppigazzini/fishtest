@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import requests
 import test_support
+from pymongo.errors import AutoReconnect, DuplicateKeyError
 from ui_user_test_case import UiUserTestCase
 from urllib3 import HTTPResponse
 
@@ -462,7 +463,10 @@ class GitHubTestCase(UiUserTestCase):
 
     def confirm(self, client=None, password=None):
         return self.post(
-            "/login/github/link", client, password=password or self.password
+            "/login/github/link",
+            client,
+            github_id=str(self.github.account["id"]),
+            password=password or self.password,
         )
 
     def link(self):
@@ -594,6 +598,41 @@ class TestLink(GitHubTestCase):
         self.assertIn("Too many failed logins", self.confirm().text)
         self.assertIsNone(self.stored())
 
+    def test_the_account_a_page_named_is_the_one_it_links(self):
+        self.authorize()
+        self.assertIn('name="github_id" value="1"', self.page("/login/github/link"))
+        self.github.account = {"id": 2, "login": "hubot"}
+        self.authorize()
+        for github_id in ("1", "", "2x"):
+            with self.subTest(github_id=github_id):
+                response = self.post(
+                    "/login/github/link", github_id=github_id, password=self.password
+                )
+                self.assertIn("This page named another GitHub account", response.text)
+                self.assertIn("<strong>hubot</strong> (id 2)", response.text)
+                self.assertIsNone(self.stored())
+        self.confirm()
+        self.assertEqual(self.stored()["login"], "hubot")
+
+    def test_two_requests_for_one_account(self):
+        first, second = (
+            self.userdb.propose_github_link(
+                self.username, github_login.GitHubAccount(1, "octocat")
+            )
+            for _ in range(2)
+        )
+        find = self.userdb.github_links.find_one
+        with mock.patch.object(self.userdb, "github_links") as links:
+            links.find_one.return_value = None
+            links.insert_one.side_effect = DuplicateKeyError("")
+            error = self.userdb.confirm_github_link(self.username, self.password, first)
+        self.assertIn("another request was faster", error)
+        self.assertEqual(self.kinds(), [])
+        self.assertIsNone(find({"_id": 1}))
+        self.assertIsNone(
+            self.userdb.confirm_github_link(self.username, self.password, second)
+        )
+
     def test_a_page_view_consumes_nothing(self):
         self.authorize()
         self.client.get("/login/github/link")
@@ -613,7 +652,7 @@ class TestLink(GitHubTestCase):
         self.authorize()
         [pending] = self.userdb.github_pending_links.find()
         self.make_other()
-        self.assertFalse(
+        self.assertIsNotNone(
             self.userdb.confirm_github_link(self.other, "p", pending["_id"])
         )
         self.confirm()
@@ -630,7 +669,7 @@ class TestLink(GitHubTestCase):
             self.confirm(other, password=password).headers["location"], "/user"
         )
         page = self.page(client=other)
-        self.assertIn("Not linked: this GitHub account", page)
+        self.assertIn("the GitHub account octocat is linked to another user", page)
         self.assertIn("No GitHub account is linked", page)
         self.assertEqual(self.userdb.github_links.count_documents({}), 1)
         self.assertEqual(self.userdb.get_github_events(self.other), [])
@@ -641,8 +680,9 @@ class TestLink(GitHubTestCase):
             self.username, github_login.GitHubAccount(2, "hubot")
         )
         self.confirm()
-        self.assertFalse(
-            self.userdb.confirm_github_link(self.username, self.password, key)
+        self.assertIn(
+            "your account has a GitHub account",
+            self.userdb.confirm_github_link(self.username, self.password, key),
         )
         response = self.post("/user", github="link")
         self.assertEqual(response.headers["location"], "/user")
@@ -1005,7 +1045,7 @@ class TestLogin(GitHubTestCase):
                 key = self.userdb.propose_github_link(
                     self.username, github_login.GitHubAccount(1, "octocat")
                 )
-                self.assertTrue(
+                self.assertIsNone(
                     self.userdb.confirm_github_link(self.username, self.password, key)
                 )
                 self.assert_ended(self.replay(session))
@@ -1178,9 +1218,11 @@ class TestSignup(GitHubTestCase):
         state = dict(parse_qsl(urlsplit(response.headers["location"]).query))["state"]
         return self.callback(client, state=state, **(answer or {"code": "code-1"}))
 
+    def captcha(self, *_args, **_kwargs):
+        return mock.Mock(json=lambda: {"success": True})
+
     def register(self, client=None, **form):
-        captcha = mock.Mock(json=lambda: {"success": True})
-        with mock.patch("fishtest.views.requests.post", return_value=captcha):
+        with mock.patch("fishtest.views.requests.post", self.captcha):
             fields = {
                 "username": self.signup_username,
                 "password": self.signup_password,
@@ -1239,6 +1281,60 @@ class TestSignup(GitHubTestCase):
         self.assertEqual(self.register(link_github="1").headers["location"], "/login")
         self.assertIsNotNone(self.linked())
 
+    def test_an_error_of_the_form_keeps_the_choices(self):
+        self.begin()
+        box = 'name="link_github" value="1" {}>'
+        for choice, checked in (({}, ""), ({"link_github": "1"}, "checked ")):
+            with self.subTest(checked=checked):
+                page = self.register(username="chosen", password2="x", **choice).text
+                self.assertIn('value="chosen"', page)
+                self.assertIn(box.format(checked), " ".join(page.split()))
+
+    def test_the_account_the_form_named_is_the_one_it_links(self):
+        self.begin()
+        self.github.account = {"id": 2, "login": "hubot"}
+        self.begin()
+        response = self.register(link_github="1")
+        self.assertIn("This page named another GitHub account", response.text)
+        self.assertIn("<strong>hubot</strong> (id 2)", response.text)
+        self.assertIsNone(self.new_user())
+
+    def test_an_account_that_expires_during_the_captcha(self):
+        self.begin()
+
+        def answer(*_args, **_kwargs):
+            self.userdb.github_pending_links.delete_many({})
+            return mock.Mock(json=lambda: {"success": True})
+
+        with mock.patch.object(self, "captcha", side_effect=answer):
+            response = self.register(link_github="1")
+        self.assertIn("The GitHub request has expired.", response.text)
+        self.assertIn("Register with GitHub", response.text)
+        self.assertIsNone(self.new_user())
+
+    def test_a_link_that_fails_leaves_a_registered_user(self):
+        for failure in (
+            mock.patch.object(
+                self.userdb, "confirm_github_link", side_effect=AutoReconnect
+            ),
+            # An approver rejects the user in between.
+            mock.patch.object(self.userdb, "_login_state", return_value=None),
+        ):
+            self.userdb.users.delete_many({"username": self.signup_username})
+            self.userdb.clear_cache()
+            self.begin()
+            with failure:
+                response = self.register(link_github="1")
+            self.assertEqual(response.headers["location"], "/login")
+            self.assertIsNotNone(self.new_user())
+            self.assertIsNone(self.linked())
+            self.assertIn("GitHub", self.page("/login", self.visitor))
+
+    def test_another_host_leads_to_the_form(self):
+        with mock.patch.dict("os.environ", {"FISHTEST_URL": "https://site.example"}):
+            response = self.post("/login/github", self.visitor, next="/signup")
+        self.assertEqual(response.headers["location"], "https://site.example/signup")
+
     def test_an_account_linked_in_the_meantime(self):
         self.begin()
         key = self.userdb.propose_github_link(
@@ -1265,7 +1361,7 @@ class TestSignup(GitHubTestCase):
         key = self.userdb.propose_github_link(
             self.username, github_login.GitHubAccount(2, "hubot")
         )
-        self.assertFalse(
+        self.assertIsNotNone(
             self.userdb.confirm_github_link(
                 self.username, self.password, key, signup=True
             )

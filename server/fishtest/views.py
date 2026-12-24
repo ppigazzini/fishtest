@@ -21,6 +21,7 @@ import regex
 import requests
 from fastapi import APIRouter
 from markupsafe import Markup
+from pymongo.errors import PyMongoError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData  # noqa: TC002
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -131,7 +132,7 @@ from fishtest.schemas import (
     worker_name_or_show,
 )
 from fishtest.spsa_workflow import build_spsa_form_values, format_spsa_value
-from fishtest.userdb import failed_logins
+from fishtest.userdb import GITHUB_REQUEST_EXPIRED, failed_logins
 from fishtest.util import (
     VALID_USERNAME_PATTERN,
     email_valid,
@@ -947,6 +948,7 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
         "VALID_USERNAME_PATTERN": VALID_USERNAME_PATTERN,
         "github_signup": github_login.github_app() is not None,
         "github_pending": github_pending,
+        "github_link_checked": True,
         "github_username": (
             github_pending["login"]
             if github_pending and valid_username.is_valid(github_pending["login"])
@@ -985,11 +987,16 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
     except ValidationError as e:
         errors.append(f"Error! Invalid tests repo {tests_repo}: {e!s}")
 
-    link_github = "link_github" in request.POST
-    if link_github and github_pending is None:
-        errors.append(
-            "Error! The GitHub request has expired. Try again, or register without it.",
-        )
+    # The box holds the id of the account the form named.
+    link_github = _form_string_value(request.POST, "link_github")
+    if link_github and not github_pending:
+        errors.append(_GITHUB_SIGNUP_EXPIRED)
+    if github_pending:
+        if link_github and link_github != str(github_pending["github_id"]):
+            errors.append(f"Error! {_GITHUB_OTHER_ACCOUNT}")
+        # An error keeps the visitor's own choices.
+        signup_context["github_username"] = signup_username
+        signup_context["github_link_checked"] = bool(link_github)
 
     if errors:
         for error in errors:
@@ -1031,6 +1038,11 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
         request.session.flash("Captcha failed", "error")
         return signup_context
 
+    # Again after the captcha, which can take longer than the account waits.
+    if link_github and _pending_github_account(request, None) is None:
+        request.session.flash(_GITHUB_SIGNUP_EXPIRED, "error")
+        return signup_context | {"github_pending": None}
+
     result = request.userdb.create_user(
         username=signup_username,
         password=signup_password,
@@ -1044,13 +1056,20 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
         request.session.flash("Username or email is already registered", "error")
     else:
         key = request.session.data.pop(_GITHUB_PENDING_KEY, None)
-        if link_github and not request.userdb.confirm_github_link(
-            signup_username,
-            signup_password,
-            key,
-            signup=True,
-        ):
-            request.session.flash(_GITHUB_NOT_LINKED, "error")
+        if link_github:
+            try:
+                error = request.userdb.confirm_github_link(
+                    signup_username,
+                    signup_password,
+                    key,
+                    signup=True,
+                )
+            except PyMongoError:
+                # The user exists, so the answer is the one of a user without a link.
+                logger.exception("GitHub account not linked at the registration")
+                error = "The GitHub account is not linked. Link it on your page."
+            if error:
+                request.session.flash(error, "error")
         request.session.flash(
             "Account created! "
             "To avoid spam, a person will now manually approve your new account. "
@@ -2065,7 +2084,12 @@ def _api_token_rows(
 
 # === GitHub account ===
 _GITHUB_PENDING_KEY = "github_pending"
-_GITHUB_NOT_LINKED = "Not linked: this GitHub account, or yours, has a link already."
+_GITHUB_OTHER_ACCOUNT = (
+    "This page named another GitHub account. Check the account it names now."
+)
+_GITHUB_SIGNUP_EXPIRED = (
+    "Error! The GitHub request has expired. Try again, or register without it."
+)
 _SIGNUP_PATH = "/signup"
 
 
@@ -2095,7 +2119,7 @@ def github_start(request: _ViewContext) -> RedirectResponse:
     next_page = _local_redirect_path(_form_string_value(request.POST, "next")) or "/"
     if request.host.lower() != urlsplit(app.site_url).netloc.lower():
         # GitHub answers on the public host, which has a session of its own.
-        url = f"{app.site_url}{_login_url(next_page)}"
+        url = f"{app.site_url}{_github_start_page(next_page)}"
     else:
         url = github_login.start_flow(
             request.session.data,
@@ -2128,7 +2152,7 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
         request.params.get("state", ""),
     )
     if flow is None or flow["user"] != userid:
-        return _github_refused(request, "The GitHub request has expired. Try again.")
+        return _github_refused(request, GITHUB_REQUEST_EXPIRED)
     try:
         account = github_login.authorized_account(app, flow, request.params)
     except github_login.GitHubLoginError as e:
@@ -2158,8 +2182,12 @@ def _github_refused(
     if request.authenticated_userid:
         return _to_profile(request, message)
     request.session.flash(message, "error")
-    url = next_page if next_page == _SIGNUP_PATH else _login_url(next_page)
-    return RedirectResponse(url=url, status_code=303)
+    return RedirectResponse(url=_github_start_page(next_page), status_code=303)
+
+
+def _github_start_page(next_page: str) -> str:
+    """Return the page whose button starts a flow of a visitor to `next_page`."""
+    return next_page if next_page == _SIGNUP_PATH else _login_url(next_page)
 
 
 def _github_log_in(
@@ -2222,19 +2250,21 @@ def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
         return userid
     pending = _pending_github_account(request, userid)
     if pending is None:
-        return _to_profile(request, "The GitHub request has expired. Try again.")
+        return _to_profile(request, GITHUB_REQUEST_EXPIRED)
     if request.method == "POST":
         user_data = request.userdb.read_user(userid)
         password = _form_string_value(request.POST, "password").strip()
-        if _confirm_password(request, user_data, password):
+        if _form_string_value(request.POST, "github_id") != str(pending["github_id"]):
+            # A second tab brought another account since this page was drawn.
+            request.session.flash(_GITHUB_OTHER_ACCOUNT, "error")
+        elif _confirm_password(request, user_data, password):
             del request.session.data[_GITHUB_PENDING_KEY]
-            if request.userdb.confirm_github_link(
+            error = request.userdb.confirm_github_link(
                 userid,
                 user_data["password"],
                 pending["_id"],
-            ):
-                return _to_profile(request)
-            return _to_profile(request, _GITHUB_NOT_LINKED)
+            )
+            return _to_profile(request, error)
     return {"github_id": pending["github_id"], "github_login": pending["login"]}
 
 
