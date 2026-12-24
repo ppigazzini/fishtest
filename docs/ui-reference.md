@@ -661,7 +661,7 @@ factor, or when it happened.
 2. If the `login_remember_me` UI cookie stores an explicit opt-out, the same
    page renders the checkbox unchecked on later visits.
 3. User submits username/password to `POST /login`.
-4. `UserDb.authenticate()` validates credentials. An account that failed
+4. `UserDb.authenticate()` checks the password in the database. An account that failed
    `FAILED_LOGIN_BURST` times from the client's address is refused before its
    password is compared, and the page names the minutes to wait; one more try
    comes back each `FAILED_LOGIN_REFILL_S` seconds (`http/settings.py`). The
