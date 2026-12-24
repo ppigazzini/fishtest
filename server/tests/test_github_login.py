@@ -753,9 +753,12 @@ class TestLink(GitHubTestCase):
     def test_the_feature_off(self):
         self.link()
         with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
+            # The user keeps the notice, the link and the way to end it.
             page = self.page()
-            self.assertNotIn("github-account", page)
-            self.assertNotIn("github-notices", page)
+            self.assertIn("was linked", page.partition('id="github-notices"')[2])
+            self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
+            self.assertIn("Login with GitHub is off", page)
+            self.assertNotIn("Link GitHub account", page)
             response = self.post("/user", github="link")
             self.assertEqual(response.status_code, 404)
             for path in ("/login/github/callback", "/login/github/link"):
@@ -763,8 +766,19 @@ class TestLink(GitHubTestCase):
             approver = self.make_other(approver=True)
             url = f"/user/{self.username}"
             self.assertIn("Remove GitHub link", self.page(url, approver))
-            self.post(url, approver, github="remove")
+            self.post("/user", github="unlink", github_password=self.password)
             self.assertIsNone(self.stored())
+            self.assertIn("was unlinked", self.page())
+            self.userdb.github_events.delete_many({})
+            self.assertNotIn("github-account", self.page())
+            self.assertNotIn("github-account", self.page(url, approver))
+
+    def test_an_approver_ends_a_link_with_the_feature_off(self):
+        self.link()
+        approver = self.make_other(approver=True)
+        with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
+            self.post(f"/user/{self.username}", approver, github="remove")
+        self.assertIsNone(self.stored())
 
 
 class TestUnlink(GitHubTestCase):
@@ -1431,6 +1445,14 @@ class TestSignup(GitHubTestCase):
         with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
             self.assertNotIn("Register with GitHub", self.page("/signup", self.visitor))
             self.assertEqual(self.register().headers["location"], "/login")
+
+    def test_an_account_that_waited_when_the_feature_went_off(self):
+        self.begin()
+        with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
+            self.assertNotIn("octocat", self.page("/signup", self.visitor))
+            response = self.register(link_github="1")
+        self.assertIn("The GitHub request has expired.", response.text)
+        self.assertIsNone(self.new_user())
 
 
 class TestNotices(GitHubTestCase):

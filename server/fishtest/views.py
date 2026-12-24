@@ -942,11 +942,12 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
     ).strip()
     if request.authenticated_userid:
         return home(request)
-    github_pending = _pending_github_account(request, None)
+    github_signup = github_login.github_app() is not None
+    github_pending = _pending_github_account(request, None) if github_signup else None
     signup_context = {
         "recaptcha_site_key": recaptcha_site_key,
         "VALID_USERNAME_PATTERN": VALID_USERNAME_PATTERN,
-        "github_signup": github_login.github_app() is not None,
+        "github_signup": github_signup,
         "github_pending": github_pending,
         "github_link_checked": True,
         "github_username": (
@@ -2317,16 +2318,15 @@ def _github_section(
 ) -> dict[str, Any] | None:
     """Describe the GitHub link of a user and its changes, or None to show none.
 
-    With the feature off a user's own page shows none, and an approver still
-    sees a link and can remove it.
+    With the feature off a link and its changes still show, and the user or an
+    approver can end it.
     """
-    if profile and github_login.github_app() is None:
-        return None
+    can_link = profile and github_login.github_app() is not None
     link = request.userdb.github_link(user_name)
     events = request.userdb.get_github_events(user_name)
-    if not (profile or link or events):
+    if not (can_link or link or events):
         return None
-    return {"link": link, "events": events}
+    return {"link": link, "events": events, "can_link": can_link}
 
 
 def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915

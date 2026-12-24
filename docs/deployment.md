@@ -192,16 +192,17 @@ authorization that failed.
 
 When the client secret leaked, or linked GitHub accounts are misused:
 
-1. Delete the client secret at GitHub. No GitHub login or link succeeds from
-   then on.
-2. Unset `FISHTEST_GITHUB_CLIENT_ID` and restart the instances. Every session of
-   a GitHub login ends, and password logins go on.
+1. Unset `FISHTEST_GITHUB_CLIENT_ID` and restart the instances. No GitHub login
+   or link succeeds from then on, every session of a GitHub login ends, and
+   password logins go on.
+2. At GitHub, generate a new client secret and delete the leaked one.
 3. On the page of each user whose GitHub account is suspect, an approver removes
-   the link. This works without the client id.
+   the link. This works without the client id, and so do the notice to the user
+   and the user's own "Unlink GitHub account".
 4. Change the password of a user whose password leaked too. That ends the user's
    sessions, API tokens and link.
-5. Generate a new client secret, encrypt it as above, set the client id, and
-   restart the instances. The sessions of step 2 do not come back.
+5. Encrypt the new client secret as above, set the client id, and restart the
+   instances. The sessions of step 1 do not come back.
 
 Replace the cookie signing secret only when it leaked itself: that ends every
 session, and no link.

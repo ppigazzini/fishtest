@@ -365,11 +365,14 @@
             Last login with it: {{ format_date(github.link.last_login_at) }}.
           {% endif %}
           {% if profile %}A password change removes the link.{% endif %}
+          {% if profile and not github.can_link %}
+            Login with GitHub is off on this site.
+          {% endif %}
         </p>
       {% else %}
         <p>
           No GitHub account is linked.
-          {% if profile %}Link one to log in with it.{% endif %}
+          {% if github.can_link %}Link one to log in with it.{% endif %}
         </p>
       {% endif %}
       {% if profile and github.link %}
@@ -396,7 +399,7 @@
             Unlink GitHub account
           </button>
         </form>
-      {% elif profile %}
+      {% elif github.can_link %}
         <form id="github_link_form" action="/user" method="POST">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button name="github" value="link" type="submit" class="btn btn-primary w-100">
