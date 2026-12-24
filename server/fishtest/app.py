@@ -34,7 +34,6 @@ from fishtest import schemas
 from fishtest.api import router as api_router
 from fishtest.http.cookie_session import (
     DEFAULT_SAMESITE,
-    SESSION_COOKIE_NAME,
     session_secret_key,
 )
 from fishtest.http.errors import install_error_handlers
@@ -240,10 +239,9 @@ def create_app() -> FastAPI:
     app.add_middleware(
         cast("MiddlewareFactory", FishtestSessionMiddleware),
         secret_key=session_secret_key,
-        session_cookie=SESSION_COOKIE_NAME,
         max_age=None,
         same_site=DEFAULT_SAMESITE,
-        https_only=False,
+        https_only=bootstrap_settings.https_only,
     )
 
     static_dir = default_static_dir()

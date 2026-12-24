@@ -25,7 +25,7 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 |----------|----------|---------|-------------|
 | `FISHTEST_PORT` | Yes | `-1` | Port for this instance |
 | `FISHTEST_PRIMARY_PORT` | Yes | `-1` | Fixed primary port (typically 8000) |
-| `FISHTEST_URL` | No | the first request's origin | Public URL (e.g., `https://tests.stockfishchess.org`) the server writes into run links in its log |
+| `FISHTEST_URL` | No | the first request's origin | Public URL (e.g., `https://tests.stockfishchess.org`) the server writes into run links in its log. An `https` URL makes the [session cookie](ui-reference.md#cookie-format) host-only and `Secure` |
 | `FISHTEST_NN_URL` | No | (unset => request host; empty => same-host) | Base URL workers use to download neural networks (see below) |
 | `FISHTEST_AUTHENTICATION_SECRET` | Yes | -- | Cookie signing secret (itsdangerous), 32 characters or more, when its credential holds none (see [Secrets](#secrets)) |
 | `FISHTEST_CAPTCHA_SECRET` | For signup | -- | reCAPTCHA secret key, when its credential holds none; without either every signup fails |
@@ -42,8 +42,9 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 The startup check reads these variables, not Uvicorn's `--workers` argument,
 so the systemd unit passes `--workers $UVICORN_WORKERS`.
 
-**Session invalidation**: deploying a new cookie signing secret invalidates
-all existing sessions. Users must re-authenticate once.
+**Session invalidation**: deploying a new cookie signing secret, or changing
+`FISHTEST_URL` between `http` and `https`, invalidates all existing sessions.
+Users must re-authenticate once.
 
 ### Primary instance detection
 
@@ -74,6 +75,14 @@ it ([RFC 2104, section 3](https://www.rfc-editor.org/rfc/rfc2104#section-3));
 32 hexadecimal characters carry the 128 bits
 [OWASP ASVS 5.0](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x20-V11-Cryptography.md)
 V11.5.1 asks of a secret. `openssl rand -hex 32` gives 64.
+
+The cookie signing secret signs nothing itself. Each use has a key derived
+from it with HMAC-SHA256, so what one key signs is valid for no other use:
+
+| Key | Use |
+|-----|-----|
+| `fishtest session cookie` | HMAC-SHA256 of the session cookie |
+| `fishtest password stamp` | HMAC-SHA256 of the username and password a login stamps on its session |
 
 In production, keep each secret encrypted in `/etc/credstore.encrypted`, a
 directory only root reads, and out of the unit and its environment:

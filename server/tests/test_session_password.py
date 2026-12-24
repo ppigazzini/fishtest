@@ -8,7 +8,6 @@ import unittest
 from datetime import UTC, datetime
 from unittest import mock
 
-import itsdangerous
 import test_support
 from ui_user_test_case import UiUserTestCase
 
@@ -18,7 +17,7 @@ from fishtest.http.cookie_session import (
     SESSION_STAMP_KEY,
     password_stamp,
 )
-from fishtest.http.session_middleware import _enforce_size_limit
+from fishtest.http.session_middleware import _enforce_size_limit, session_signer
 
 NEW_PASSWORD = "Corr3ct-H0rse-Battery-Staple-Zebra!"
 GATED_PAGE = "/tests/machines?q=abc"
@@ -320,7 +319,7 @@ class TestSessionLifetime(SessionTestCase):
 
 class TestSessionSizeLimit(unittest.TestCase):
     def test_trimming_a_large_session_keeps_the_login(self):
-        signer = itsdangerous.TimestampSigner("test-secret")
+        signer = session_signer("test-secret")
         payload = {
             "user": "SomeUser",
             "password_stamp": "a" * 64,

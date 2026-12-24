@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
 SESSION_COOKIE_NAME: Final[str] = "fishtest_session"
+# The name on a site served over HTTPS. A browser takes a `__Host-` cookie only
+# with Secure, the path / and no domain, so no other host can set or read it.
+HOST_ONLY_SESSION_COOKIE_NAME: Final[str] = f"__Host-{SESSION_COOKIE_NAME}"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
 AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
@@ -72,6 +75,16 @@ def session_secret_key() -> str:
     return _secret_key()
 
 
+def _derived_key(purpose: str) -> bytes:
+    """Return the key of one purpose, so no key serves two.
+
+    One block of HKDF-Expand with SHA-256 (RFC 5869, section 2.3), keyed with the
+    secret itself, which is random (section 3.3).
+    Details: docs/deployment.md (section: "Secrets").
+    """
+    return hmac.digest(_secret_key().encode(), f"{purpose}\x01".encode(), "sha256")
+
+
 def password_stamp(username: str, password: str) -> str:
     """Return a value that changes with the password and does not reveal it.
 
@@ -79,7 +92,8 @@ def password_stamp(username: str, password: str) -> str:
     password. Details: docs/ui-reference.md (section: "Session validity").
     """
     message = f"{username}\0{password}".encode()
-    return hmac.new(_secret_key().encode(), message, hashlib.sha256).hexdigest()
+    key = _derived_key("fishtest password stamp")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
 def session_matches_password(
@@ -231,18 +245,11 @@ def mark_session_force_clear(request: Request) -> None:
     request.scope["session_force_clear"] = True
 
 
-def is_https(request: Request) -> bool:
-    """Return whether the original request was HTTPS (proxy-aware)."""
-    forwarded = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
-    if forwarded:
-        return forwarded == "https"
-    return request.url.scheme == "https"
-
-
 __all__ = [
     "AUTHENTICATED_AT_KEY",
     "AUTHENTICATION_SECRET_MIN_LENGTH",
     "DEFAULT_SAMESITE",
+    "HOST_ONLY_SESSION_COOKIE_NAME",
     "INSECURE_DEV_ENV",
     "SESSION_COOKIE_NAME",
     "SESSION_STAMP_KEY",
@@ -250,7 +257,6 @@ __all__ = [
     "MissingAuthenticationSecretError",
     "authenticated_user",
     "authenticated_user_from_data",
-    "is_https",
     "load_session",
     "mark_session_force_clear",
     "mark_session_max_age",

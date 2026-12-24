@@ -176,7 +176,6 @@ class CookieSessionTests(unittest.TestCase):
             app.add_middleware(
                 FishtestSessionMiddleware,
                 secret_key=cookie_session.session_secret_key,
-                session_cookie=cookie_session.SESSION_COOKIE_NAME,
                 max_age=None,
                 same_site=cookie_session.DEFAULT_SAMESITE,
                 https_only=False,

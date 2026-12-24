@@ -357,8 +357,16 @@ data lives in `request.scope["session"]` as a plain dict, wrapped by
 
 ### Cookie format
 
-- Signed with `itsdangerous.TimestampSigner`.
-- Cookie name: `fishtest_session`.
+- Signed with `itsdangerous.TimestampSigner`, HMAC-SHA256.
+- Cookie name: `__Host-fishtest_session` when `FISHTEST_URL` is an `https` URL.
+  The cookie is then always `Secure`, whatever scheme the request reports.
+  Browsers accept a
+  [`__Host-` cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes)
+  only from the host itself, over HTTPS, with no `Domain`, so no other host of
+  the domain can plant a session. A request that carries `fishtest_session`
+  gets that cookie expired, and its session is not read.
+- Cookie name without an `https` `FISHTEST_URL`, as in local development:
+  `fishtest_session`, `Secure` on a request made over HTTPS.
 - Encoding: base64(JSON(session_data)), signed.
 - Maximum cookie size: 3800 bytes (enforced; flash messages are trimmed if
   exceeded).
@@ -405,8 +413,8 @@ Two limits differ from
 2.1.3: a Remember me login outlasts the 30 days it recommends, and no session
 ends for inactivity.
 
-A login stamps the session with an HMAC of the username and password, keyed with
-the session signing key. The cookie is signed and not encrypted, so it carries
+A login stamps the session with an HMAC of the username and password, under a
+key [derived](deployment.md#secrets) from the cookie signing secret. The cookie is signed and not encrypted, so it carries
 the stamp and not the password.
 
 Every request with a logged-in session compares the stamp with the current
@@ -430,7 +438,6 @@ lifetime ends.
 
 - `scope["session_max_age"]` -- overrides cookie `Max-Age` (used by a "remember
   me" login).
-- `scope["session_secure"]` -- overrides the `Secure` flag.
 - `scope["session_force_clear"]` -- forces an expired cookie on the response
   (used by logout).
 
@@ -438,7 +445,8 @@ lifetime ends.
 
 The UI uses two cookie families with different ownership and lifecycles:
 
-- **Session/auth cookie** -- `fishtest_session`, emitted by
+- **Session/auth cookie** -- `__Host-fishtest_session` or `fishtest_session`
+   (see [Cookie format](#cookie-format)), emitted by
    `FishtestSessionMiddleware`.
 - **UI state cookies** -- lightweight browser-side preferences such as `theme`,
    `contributors_findme`, `machines_state`, and the homepage workers filters.
@@ -448,7 +456,7 @@ The UI uses two cookie families with different ownership and lifecycles:
 
 ### Session cookie lifecycle
 
-1. `FishtestSessionMiddleware` reads `fishtest_session` at request start and
+1. `FishtestSessionMiddleware` reads the session cookie at request start and
     decodes the signed JSON payload into `scope["session"]`.
 2. `load_session()` wraps that dict in `CookieSession` and sets `created_at`
     when it is missing; the CSRF token is created on first access.

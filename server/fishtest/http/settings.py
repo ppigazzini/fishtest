@@ -9,6 +9,7 @@ import os
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Threadpool and scheduling-throttle constants.
 #
@@ -188,6 +189,11 @@ class AppSettings:
     openapi_url: str | None = None
     mcp_path: str | None = None
     public_url: str | None = None
+
+    @property
+    def https_only(self) -> bool:
+        """Whether the public URL says that browsers reach the site over HTTPS."""
+        return urlsplit(self.public_url or "").scheme == "https"
 
     @classmethod
     def from_env(cls) -> AppSettings:

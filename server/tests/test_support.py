@@ -100,7 +100,9 @@ def require_fastapi() -> tuple[Any, Any]:
 TEST_AUTHENTICATION_SECRET = "test-secret-0123456789abcdef0123"
 
 
-def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
+def build_test_app(
+    *, rundb: Any, include_api: bool, include_views: bool, https_only: bool = False
+):
     """Create a minimal FastAPI app wired like production (minus lifespan)."""
     os.environ.setdefault("FISHTEST_AUTHENTICATION_SECRET", TEST_AUTHENTICATION_SECRET)
 
@@ -109,7 +111,6 @@ def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
     try:
         from fishtest.http.cookie_session import (
             DEFAULT_SAMESITE,
-            SESSION_COOKIE_NAME,
             session_secret_key,
         )
         from fishtest.http.errors import install_error_handlers
@@ -141,10 +142,9 @@ def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
     app.add_middleware(
         FishtestSessionMiddleware,
         secret_key=session_secret_key,
-        session_cookie=SESSION_COOKIE_NAME,
         max_age=None,
         same_site=DEFAULT_SAMESITE,
-        https_only=False,
+        https_only=https_only,
     )
 
     if include_api:
@@ -188,13 +188,19 @@ def clear_anonymous_lists() -> None:
     _anonymous_unfinished_runs.cache_clear()
 
 
-def make_test_client(*, rundb: Any, include_api: bool, include_views: bool):
-    """Create a starlette TestClient for the HTTP routers."""
+def make_test_client(
+    *, rundb: Any, include_api: bool, include_views: bool, https_only: bool = False
+):
+    """Create a starlette TestClient for the HTTP routers.
+
+    With `https_only` it reaches a site served over HTTPS, as production's.
+    """
     _FastAPI, TestClient = require_fastapi()
     app = build_test_app(
         rundb=rundb,
         include_api=include_api,
         include_views=include_views,
+        https_only=https_only,
     )
     if include_views:
         clear_anonymous_lists()
@@ -205,20 +211,19 @@ def make_test_client(*, rundb: Any, include_api: bool, include_views: bool):
     from fishtest.userdb import failed_logins
 
     failed_logins.clear()
-    return TestClient(app)
+    scheme = "https" if https_only else "http"
+    return TestClient(app, base_url=f"{scheme}://testserver")
 
 
 def set_session(client: Any, session: dict[str, object]) -> None:
     """Give a test client a signed session with exactly this content."""
-    from itsdangerous import TimestampSigner
-
     from fishtest.http.cookie_session import (
         SESSION_COOKIE_NAME,
         session_secret_key,
     )
-    from fishtest.http.session_middleware import _encode_cookie_value
+    from fishtest.http.session_middleware import _encode_cookie_value, session_signer
 
-    signer = TimestampSigner(session_secret_key())
+    signer = session_signer(session_secret_key())
     # Under the host's domain, as the cookie of a response, so each replaces the
     # other and a request carries one session.
     client.cookies.set(
