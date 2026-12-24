@@ -731,7 +731,7 @@ class TestUnlink(GitHubTestCase):
         response = self.post(
             f"/user/{self.username}", approver, user=self.username, blocked="1"
         )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 404)
 
     def test_a_password_change_removes_the_link(self):
         user = self.userdb.get_user(self.username)

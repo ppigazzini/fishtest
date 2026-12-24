@@ -600,6 +600,102 @@ class TestUsers(UiUserTestCase):
             self.rundb.userdb.users.delete_many({"username": target_username})
             self.rundb.userdb.clear_cache()
 
+    def _post_as_approver(self, target_username, **form):
+        original_pending, original_groups = self._set_approver_state()
+        try:
+            self._login_user()
+            csrf = test_support.extract_csrf_token(self.client.get("/user").text)
+            response = self.client.post(
+                f"/user/{target_username}",
+                data={"user": target_username, "csrf_token": csrf, **form},
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 302)
+        finally:
+            self._restore_approver_state(original_pending, original_groups)
+
+    def test_an_approver_writes_back_no_older_password(self):
+        userdb = self.rundb.userdb
+        name = self.signup_username
+        userdb.users.delete_many({"username": name})
+        userdb.clear_cache()
+        self.addCleanup(userdb.clear_cache)
+        self.addCleanup(userdb.users.delete_many, {"username": name})
+        userdb.create_user(name, "the-old-password", "target@example.com", "")
+        # The cache and a request in flight can both hold the user of before.
+        older = userdb.get_user(name)
+        userdb.users.update_one(
+            {"username": name}, {"$set": {"password": "the-new-password"}}
+        )
+        for form, field, value in (
+            ({"pending": "0"}, "pending", False),
+            ({"blocked": "1"}, "blocked", True),
+            ({"blocked": "0"}, "blocked", False),
+        ):
+            for source in ("cache", "request"):
+                with self.subTest(form=form, source=source):
+                    userdb.users.update_one(
+                        {"username": name}, {"$set": {field: not value}}
+                    )
+                    older = {**older, field: not value}
+                    if source == "cache":
+                        self._post_as_approver(name, **form)
+                    else:
+                        with patch.object(userdb, "read_user", return_value=older):
+                            self._post_as_approver(name, **form)
+                    user = userdb.users.find_one({"username": name})
+                    self.assertEqual(user[field], value)
+                    self.assertEqual(user["password"], "the-new-password")
+
+    def test_the_profile_form_saves_a_new_email(self):
+        users = self.rundb.userdb.users
+        before = users.find_one({"username": self.username})
+        self.addCleanup(self.rundb.userdb.clear_cache)
+        self.addCleanup(users.replace_one, {"_id": before["_id"]}, before)
+        self._login_user()
+        csrf = test_support.extract_csrf_token(self.client.get("/user").text)
+        with patch(
+            "fishtest.views.email_valid", return_value=(True, "new@example.com")
+        ):
+            self.client.post(
+                "/user",
+                data={
+                    "user": self.username,
+                    "old_password": self.password,
+                    "email": "new@example.com",
+                    "tests_repo": before["tests_repo"],
+                    "csrf_token": csrf,
+                },
+            )
+        self.assertEqual(
+            users.find_one({"username": self.username}),
+            {**before, "email": "new@example.com"},
+        )
+
+    def test_a_refused_profile_form_changes_nothing(self):
+        self._login_user()
+        before = self.rundb.userdb.users.find_one({"username": self.username})
+        csrf = test_support.extract_csrf_token(self.client.get("/user").text)
+        new_password = "Another-Horse-Battery-7!"
+        response = self.client.post(
+            "/user",
+            data={
+                "user": self.username,
+                "old_password": self.password,
+                "password": new_password,
+                "password2": new_password,
+                "email": before["email"],
+                "tests_repo": "not a repository",
+                "csrf_token": csrf,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Invalid test repo", response.text)
+        self.assertEqual(self.rundb.userdb.get_user(self.username), before)
+        self.assertEqual(
+            self.rundb.userdb.users.find_one({"username": self.username}), before
+        )
+
     def test_notfound_returns_html(self):
         response = self.client.get("/no-such-route")
         self.assertEqual(response.status_code, 404)
