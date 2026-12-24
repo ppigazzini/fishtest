@@ -324,6 +324,7 @@ class TestSessionSizeLimit(unittest.TestCase):
             "user": "SomeUser",
             "password_stamp": "a" * 64,
             "authenticated_at": 1,
+            "github_stamp": "b" * 64,
             "remember_max_age": 2,
             "padding": "x" * 8000,
         }

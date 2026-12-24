@@ -45,6 +45,9 @@ FLOWS_KEY = "github_flows"
 FLOWS_MAX = 3
 # Room to log in to GitHub, before the ten minutes a code of GitHub is valid.
 FLOW_SECONDS = 15 * 60
+# Three flows share the session cookie, whose size is limited. As JSON, where a
+# character outside ASCII takes 6 bytes or more.
+NEXT_PAGE_MAX_BYTES = 256
 
 ANSWER_MAX_BYTES = 64 * 1024
 _TIMEOUT_S = 3
@@ -96,15 +99,27 @@ def github_app() -> GitHubApp | None:
     return GitHubApp(client_id, client_secret, site_url)
 
 
-def start_flow(session_data: dict, app: GitHubApp, *, user: str) -> str:
-    """Remember a flow of `user` in the session and return GitHub's URL for it."""
+def start_flow(
+    session_data: dict,
+    app: GitHubApp,
+    *,
+    user: str | None,
+    next_page: str = "/",
+) -> str:
+    """Remember a flow in the session and return GitHub's URL for it.
+
+    The flow links an account to `user`, or logs a visitor in when `user` is None
+    and then leads to `next_page`.
+    """
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    fits = len(json.dumps(next_page)) <= NEXT_PAGE_MAX_BYTES
     flows = _live_flows(session_data)
     flows.append(
         {
             "state": state,
             "verifier": verifier,
             "user": user,
+            "next": next_page if fits else "/",
             "expires": int(time.time()) + FLOW_SECONDS,
         },
     )
@@ -116,9 +131,13 @@ def start_flow(session_data: dict, app: GitHubApp, *, user: str) -> str:
         "state": state,
         "code_challenge": code_challenge(verifier),
         "code_challenge_method": "S256",
-        # The browser can hold an account other than the one the user means.
-        "prompt": "select_account",
     }
+    if user is None:
+        # An account made on the way is linked to no user.
+        query["allow_signup"] = "false"
+    else:
+        # The browser can hold an account other than the one the user means.
+        query["prompt"] = "select_account"
     return f"{AUTHORIZE_URL}?{urlencode(query)}"
 
 

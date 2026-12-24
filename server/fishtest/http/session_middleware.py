@@ -22,6 +22,7 @@ from valgebra import ValidationError, Validator
 from fishtest.http.cookie_session import (
     AUTHENTICATED_AT_KEY,
     DEFAULT_SAMESITE,
+    GITHUB_STAMP_KEY,
     HOST_ONLY_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     SESSION_STAMP_KEY,
@@ -318,6 +319,8 @@ def _enforce_size_limit(
         "user",
         SESSION_STAMP_KEY,
         AUTHENTICATED_AT_KEY,
+        # Without it a GitHub session would pass as one of the password.
+        GITHUB_STAMP_KEY,
         "csrf_token",
         "created_at",
         "updated_at",

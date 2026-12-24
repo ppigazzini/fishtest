@@ -423,6 +423,7 @@ Included as a partial within run display templates.
 |-----|------|-------------|
 | `remember_me_checked` | bool | Initial checked state for the Remember me checkbox |
 | `remember_me_cookie_name` | string | UI-state cookie name mirrored by shared application JS |
+| `github_next` | string, `None` or absent | Path a GitHub login leads to; without it the page has no GitHub button |
 
 Behavior notes:
 
@@ -937,7 +938,7 @@ Rendered structure:
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |
 | `api_token_lifetimes` | tuple of int, the lifetimes in days a new token can have |
 | `api_token_default_lifetime` | int, the lifetime selected first |
-| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`) or `None`; `events`, the changes of the link, the newest first |
+| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`, `last_login_at` after a GitHub login) or `None`; `events`, the changes of the link, the newest first |
 
 Tests repository contract:
 

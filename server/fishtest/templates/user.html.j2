@@ -361,10 +361,16 @@
         <p>
           Linked: {{ github_account(github.link.login, github.link._id) }},
           since {{ format_date(github.link.linked_at) }}.
+          {% if github.link.last_login_at is defined %}
+            Last login with it: {{ format_date(github.link.last_login_at) }}.
+          {% endif %}
           {% if profile %}A password change removes the link.{% endif %}
         </p>
       {% else %}
-        <p>No GitHub account is linked.</p>
+        <p>
+          No GitHub account is linked.
+          {% if profile %}Link one to log in with it.{% endif %}
+        </p>
       {% endif %}
       {% if profile and github.link %}
         <form id="github_unlink_form" action="/user" method="POST">

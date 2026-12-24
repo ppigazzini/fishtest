@@ -36,6 +36,7 @@ SESSION_COOKIE_NAME: Final[str] = "fishtest_session"
 HOST_ONLY_SESSION_COOKIE_NAME: Final[str] = f"__Host-{SESSION_COOKIE_NAME}"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
 AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
+GITHUB_STAMP_KEY: Final[str] = "github_stamp"
 GITHUB_NOTICES_SEEN_KEY: Final[str] = "github_notices_seen"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
 INSECURE_DEV_ENV: Final[str] = "FISHTEST_INSECURE_DEV"
@@ -112,6 +113,32 @@ def session_matches_password(
     return hmac.compare_digest(
         stamp.encode(),
         password_stamp(username, password).encode(),
+    )
+
+
+def github_stamp(link_id: str, client_secret: str) -> str:
+    """Return a value that changes with a GitHub link and with the client secret.
+
+    `link_id` is new for each link, so a session of a removed link does not come
+    back with the next one, and a new client secret ends every GitHub session.
+    """
+    message = f"{link_id}\0{client_secret}".encode()
+    key = _derived_key("fishtest GitHub stamp")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def session_matches_github_link(
+    session_data: Mapping[str, object],
+    link_id: str,
+    client_secret: str,
+) -> bool:
+    """Return whether a GitHub login made the session under this link and secret."""
+    stamp = session_data.get(GITHUB_STAMP_KEY)
+    if not isinstance(stamp, str):
+        return False
+    return hmac.compare_digest(
+        stamp.encode(),
+        github_stamp(link_id, client_secret).encode(),
     )
 
 
@@ -282,6 +309,7 @@ __all__ = [
     "AUTHENTICATED_AT_KEY",
     "AUTHENTICATION_SECRET_MIN_LENGTH",
     "DEFAULT_SAMESITE",
+    "GITHUB_STAMP_KEY",
     "HOST_ONLY_SESSION_COOKIE_NAME",
     "INSECURE_DEV_ENV",
     "SESSION_COOKIE_NAME",
@@ -290,10 +318,12 @@ __all__ = [
     "MissingAuthenticationSecretError",
     "authenticated_user",
     "authenticated_user_from_data",
+    "github_stamp",
     "load_session",
     "mark_session_force_clear",
     "mark_session_max_age",
     "password_stamp",
+    "session_matches_github_link",
     "session_matches_password",
     "session_seconds_left",
     "session_secret_key",

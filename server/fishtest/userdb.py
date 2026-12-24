@@ -16,7 +16,10 @@ from valgebra import ValidationError
 
 import fishtest.github_api as gh
 from fishtest.constants import API_TOKEN_SCOPES
+from fishtest.github_login import github_app
 from fishtest.http.cookie_session import (
+    GITHUB_STAMP_KEY,
+    session_matches_github_link,
     session_matches_password,
     session_seconds_left,
 )
@@ -170,6 +173,32 @@ def _api_token_scopes(user):
     return tuple(scope for scope in API_TOKEN_SCOPES if approver or scope != "admin")
 
 
+def _login_error(user_message, code, log_message):
+    print(log_message, flush=True)
+    return {"error": user_message, "error_code": code}
+
+
+def _account_state_error(user):
+    """Return the error that refuses a blocked or pending user a login, or None.
+
+    Every login asks it, whatever proved who the user is.
+    """
+    username = user["username"]
+    if user.get("blocked"):
+        return _login_error(
+            "Your account is blocked.",
+            "blocked",
+            f"Login rejected (account blocked): {_quoted(username)}",
+        )
+    if user.get("pending"):
+        return _login_error(
+            "Your account is pending approval.",
+            "pending",
+            f"Login rejected (pending approval): {_quoted(username)}",
+        )
+    return None
+
+
 def _password_bind(link_id, username, password):
     # Keyed with the random id of the link and not with a secret of the site, whose
     # rotation would end every link.
@@ -217,17 +246,13 @@ class UserDb:
         past the burst teaches nothing.
         """
 
-        def fail(*, user_message: str, code: str, log_message: str | None = None):
-            print(log_message or user_message, flush=True)
-            return {"error": user_message, "error_code": code}
-
         user = self.get_user(username)
         if user is None:
             # Avoid username enumeration: user-facing message is identical to wrong-password.
-            return fail(
-                user_message="Invalid username or password.",
-                code="invalid_credentials",
-                log_message=f"Login failed (unknown user): {_quoted(username)}",
+            return _login_error(
+                "Invalid username or password.",
+                "invalid_credentials",
+                f"Login failed (unknown user): {_quoted(username)}",
             )
 
         if address is not None:
@@ -242,27 +267,54 @@ class UserDb:
         if user.get("password") != password:
             if address is not None:
                 failed_logins.record(username, address)
-            return fail(
-                user_message="Invalid username or password.",
-                code="invalid_credentials",
-                log_message=f"Login failed (wrong password): {_quoted(username)}",
+            return _login_error(
+                "Invalid username or password.",
+                "invalid_credentials",
+                f"Login failed (wrong password): {_quoted(username)}",
             )
 
-        if user.get("blocked"):
-            return fail(
-                user_message="Your account is blocked.",
-                code="blocked",
-                log_message=f"Login rejected (account blocked): {_quoted(username)}",
-            )
+        return _account_state_error(user) or {
+            "username": username,
+            "authenticated": True,
+        }
 
-        if user.get("pending"):
-            return fail(
-                user_message="Your account is pending approval.",
-                code="pending",
-                log_message=f"Login rejected (pending approval): {_quoted(username)}",
-            )
+    def authenticate_github(self, account):
+        """Return the user a GitHub account is linked to, or an error and its code.
 
-        return {"username": username, "authenticated": True}
+        The caller has the account from GitHub itself. The user comes with the
+        password and the id of the link, which stamp the session.
+        """
+        link = self.github_links.find_one({"_id": account.id})
+        user = self._github_link_user(link) if link else None
+        if user is None or self._bound_github_link(user, link) is None:
+            return _login_error(
+                f"No user is linked to the GitHub account {account.login}. "
+                "Log in with your password to link it.",
+                "unlinked",
+                "Login rejected (GitHub account without a user): "
+                f"id: {account.id}, login: {account.login}",
+            )
+        error = _account_state_error(user)
+        if error:
+            return error
+        # The link and never the user: a login changes nothing of the account.
+        self.github_links.update_one(
+            {"_id": link["_id"], "link_id": link["link_id"]},
+            {"$set": {"login": account.login, "last_login_at": datetime.now(UTC)}},
+        )
+        return {
+            "username": user["username"],
+            "authenticated": True,
+            "password": user["password"],
+            "link_id": link["link_id"],
+        }
+
+    def log_login(self, username, method, address):
+        """Write a login on a page to the server log."""
+        print(
+            f"Login of user: {username}, method: {method}, from: {address}",
+            flush=True,
+        )
 
     def create_api_token(self, username, scope, lifetime_days):
         """Replace the user's token of `scope` and return the new one.
@@ -340,7 +392,7 @@ class UserDb:
         # change reaches every instance at once. Anonymous requests never get here.
         return self.users.find_one(
             {"username": username},
-            {"blocked": 1, "pending": 1, "password": 1, "groups": 1},
+            {"username": 1, "blocked": 1, "pending": 1, "password": 1, "groups": 1},
         )
 
     def is_active_user(self, username):
@@ -355,15 +407,28 @@ class UserDb:
         """Report whether a session is in its lifetime, its user and password current.
 
         A session without a stamp fails this, so it cannot outlive a password change
-        that happened before its next use.
+        that happened before its next use. The session of a GitHub login also needs
+        its link, and the settings of the GitHub App.
         """
         if not session_seconds_left(session_data):
             return False
         user = self._login_state(username)
         if user is None or user.get("blocked") or user.get("pending"):
             return False
-        return session_matches_password(
+        if not session_matches_password(
             session_data, username, user.get("password", "")
+        ):
+            return False
+        if GITHUB_STAMP_KEY not in session_data:
+            return True
+        app = github_app()
+        link = self.github_links.find_one({"user_id": user["_id"]})
+        return (
+            app is not None
+            and link is not None
+            and session_matches_github_link(
+                session_data, link["link_id"], app.client_secret
+            )
         )
 
     def api_token_grant(self, token):
@@ -461,17 +526,36 @@ class UserDb:
         return True
 
     def github_link(self, username):
-        """Return the GitHub link of a user, or None.
-
-        A link made under an older password ends here, however the password
-        changed: whoever knew the old one could have made the link.
-        """
+        """Return the GitHub link of a user, or None."""
         user = self._login_state(username)
         if user is None:
             return None
-        link = self.github_links.find_one({"user_id": user["_id"]})
+        return self._bound_github_link(
+            user,
+            self.github_links.find_one({"user_id": user["_id"]}),
+        )
+
+    def _github_link_user(self, link):
+        """Return the user of a link, or end the link when the user is gone.
+
+        A user deleted by hand would leave the GitHub account linked to nobody.
+        """
+        user = self.users.find_one({"_id": link["user_id"]})
+        if user is None:
+            self.github_links.delete_one(
+                {"_id": link["_id"], "link_id": link["link_id"]},
+            )
+        return user
+
+    def _bound_github_link(self, user, link):
+        """Return the link of a user if it was made under the current password.
+
+        Another one ends here, however the password changed: whoever knew the old
+        one could have made the link.
+        """
         if link is None:
             return None
+        username = user["username"]
         bind = _password_bind(link["link_id"], username, user.get("password", ""))
         if not hmac.compare_digest(link["password_bind"], bind):
             self.remove_github_link(username, "password_changed")
