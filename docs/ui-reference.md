@@ -758,8 +758,8 @@ and what revokes a token.
 ### GitHub account
 
 A user links a GitHub account to their fishtest account on `/user`, and then
-[logs in](#github-login) with either. The section is there when the server has
-the settings of a [GitHub App](deployment.md#github-app).
+[logs in](#github-login) with either, when the server has the settings of a
+[GitHub App](deployment.md#github-app).
 
 A [registration](#registration-with-github) can make the link too. On `/user`:
 
@@ -804,9 +804,9 @@ The server sends no mail, so a notice reaches the user only on the site.
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
 4.6, asks for a notification to an address of the user.
 
-Without the settings of a GitHub App the three routes answer 404 and the pages
-show no button, no section and no notice. An approver still sees a link and can
-remove it.
+Without the settings of a GitHub App the three routes answer 404 and no page
+offers to link an account, to log in or to register with one. The notices, a
+link and its changes still show, and the user or an approver can end the link.
 
 ### Access control
 

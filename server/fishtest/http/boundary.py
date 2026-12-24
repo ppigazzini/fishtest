@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from fishtest.github_login import github_app
 from fishtest.http.cookie_session import (
     AUTHENTICATED_AT_KEY,
     GITHUB_STAMP_KEY,
@@ -395,7 +394,7 @@ def build_template_context(
 
     def _github_notices() -> dict[str, object] | None:
         # Called by the full page alone, off the event loop, as it reads MongoDB.
-        if not user or github_app() is None:
+        if not user:
             return None
         try:
             userdb = get_userdb(request)

@@ -943,7 +943,7 @@ Rendered structure:
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |
 | `api_token_lifetimes` | tuple of int, the lifetimes in days a new token can have |
 | `api_token_default_lifetime` | int, the lifetime selected first |
-| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`, `last_login_at` after a GitHub login) or `None`; `events`, the changes of the link, the newest first |
+| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`, `last_login_at` after a GitHub login) or `None`; `events`, the changes of the link, the newest first; `can_link`, whether the page offers to link one |
 
 Tests repository contract:
 
