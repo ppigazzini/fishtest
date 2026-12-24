@@ -767,6 +767,29 @@ class TestUsers(UiUserTestCase):
                 )
                 self.assertTrue(token["authenticated"])
 
+    def test_a_password_changed_by_another_instance(self):
+        userdb = self.rundb.userdb
+        self.addCleanup(userdb.clear_cache)
+        self.addCleanup(
+            userdb.users.update_one,
+            {"username": self.username},
+            {"$set": {"password": self.password}},
+        )
+        userdb.get_user(self.username)
+        userdb.users.update_one(
+            {"username": self.username}, {"$set": {"password": "the-new-password"}}
+        )
+        for cached, password, accepted in (
+            (False, self.password, False),
+            (False, "the-new-password", True),
+            (True, self.password, True),
+            (True, "the-new-password", True),
+            (True, "wrong-test-password", False),
+        ):
+            with self.subTest(cached=cached, password=password):
+                token = userdb.authenticate(self.username, password, cached=cached)
+                self.assertEqual("authenticated" in token, accepted)
+
     def test_a_correct_password_spends_nothing(self):
         for _ in range(2 * FAILED_LOGIN_BURST):
             token = self.rundb.userdb.authenticate(

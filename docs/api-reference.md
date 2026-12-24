@@ -47,6 +47,9 @@ checks them.
   HTTP 429 with `Retry-After`, before the password is compared; the count is
   the one the login page keeps (see the UI reference, "Login flow").
 - A body that is not JSON: HTTP 400.
+- Each instance keeps a user for two minutes, so the old password, or the one of
+  a user blocked since, passes that long on the instances that did not make the
+  change. A new password passes at once.
 
 ## Protocol lifecycle
 

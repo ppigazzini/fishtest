@@ -241,15 +241,18 @@ class UserDb:
     def find_by_email(self, email):
         return self.users.find_one({"email": email})
 
-    def authenticate(self, username, password, address=None):
+    def authenticate(self, username, password, address=None, *, cached=False):
         """Check a password, or return an error for the user and its code.
 
         With the client's `address`, an account that failed `FAILED_LOGIN_BURST`
         times from it is refused before the password is compared, so a guess
         past the burst teaches nothing.
+
+        `cached` takes a user up to two minutes old, for the calls of the workers,
+        and still refuses no password without a look at the database.
         """
 
-        user = self.get_user(username)
+        user = self.get_user(username) if cached else self.read_user(username)
         if user is None:
             # Avoid username enumeration: user-facing message is identical to wrong-password.
             return _login_error(
@@ -267,6 +270,8 @@ class UserDb:
                     "retry_after": math.ceil(retry_after),
                 }
 
+        if cached and user.get("password") != password:
+            user = self.read_user(username) or user
         if user.get("password") != password:
             if address is not None:
                 failed_logins.record(username, address)

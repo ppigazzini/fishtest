@@ -147,6 +147,7 @@ class WorkerApi(GenericApi):
             self.request_body["worker_info"]["username"],
             self.request_body["password"],
             address=self.request.remote_addr,
+            cached=True,
         )
         if token.get("error_code") == "throttled":
             self.handle_error(
