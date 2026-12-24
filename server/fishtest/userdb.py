@@ -288,8 +288,8 @@ class UserDb:
         password and the id of the link, which stamp the session.
         """
         link = self.github_links.find_one({"_id": account.id})
-        user = self._github_link_user(link) if link else None
-        if user is None or self._bound_github_link(user, link) is None:
+        user = self._github_link_user(link)
+        if user is None:
             return _login_error(
                 f"No user is linked to the GitHub account {account.login}. "
                 "Log in with your password to link it.",
@@ -515,7 +515,8 @@ class UserDb:
             return GITHUB_REQUEST_EXPIRED
         if self.github_link(username) is not None:
             return "Not linked: your account has a GitHub account. Unlink it first."
-        if self.github_links.find_one({"_id": pending["github_id"]}) is not None:
+        other = self.github_links.find_one({"_id": pending["github_id"]})
+        if self._github_link_user(other) is not None:
             return (
                 f"Not linked: the GitHub account {pending['login']} is linked to "
                 "another user. Unlink it there first."
@@ -555,15 +556,20 @@ class UserDb:
         )
 
     def _github_link_user(self, link):
-        """Return the user of a link, or end the link when the user is gone.
+        """Return the user a link stands for, or None for no link or a dead one.
 
-        A user deleted by hand would leave the GitHub account linked to nobody.
+        A dead link ends here, so it does not hold the GitHub account: its user
+        was deleted by hand, or has another password since.
         """
+        if link is None:
+            return None
         user = self.users.find_one({"_id": link["user_id"]})
         if user is None:
             self.github_links.delete_one(
                 {"_id": link["_id"], "link_id": link["link_id"]},
             )
+        elif self._bound_github_link(user, link) is None:
+            return None
         return user
 
     def _bound_github_link(self, user, link):
