@@ -457,7 +457,8 @@ github_pending_link_schema = Validator(
         "_id": Annotated[str, Regex(r"[0-9a-f]{32}")],
         "github_id": github_id,
         "login": github_login,
-        "user_id": ObjectId,
+        # None for a visitor who signs up.
+        "user_id": ObjectId | None,
         "expires_at": datetime_utc,
     }
 )

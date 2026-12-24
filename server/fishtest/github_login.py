@@ -133,7 +133,7 @@ def start_flow(
         "code_challenge_method": "S256",
     }
     if user is None:
-        # An account made on the way is linked to no user.
+        # A login needs a GitHub account that exists.
         query["allow_signup"] = "false"
     else:
         # The browser can hold an account other than the one the user means.

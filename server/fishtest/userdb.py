@@ -464,12 +464,15 @@ class UserDb:
         return ApiTokenGrant(username, record["scope"])
 
     def propose_github_link(self, username, account):
-        """Keep a GitHub account until its user confirms it, and return the key."""
+        """Keep a GitHub account until its user confirms it, and return the key.
+
+        `username` is None for a visitor who signs up.
+        """
         pending = {
             "_id": secrets.token_hex(16),
             "github_id": account.id,
             "login": account.login,
-            "user_id": self._login_state(username)["_id"],
+            "user_id": self._login_state(username)["_id"] if username else None,
             "expires_at": datetime.now(UTC)
             + timedelta(minutes=GITHUB_PENDING_LINK_MINUTES),
         }
@@ -478,23 +481,27 @@ class UserDb:
         return pending["_id"]
 
     def proposed_github_link(self, username, key):
-        """Return the GitHub account that waits for the user under `key`, or None."""
+        """Return the GitHub account that waits under `key`, or None.
+
+        It waits for one user, or with `username` None for a visitor who signs up.
+        """
         return self.github_pending_links.find_one(
             {
                 "_id": key,
-                "user_id": self._login_state(username)["_id"],
+                "user_id": self._login_state(username)["_id"] if username else None,
                 # The TTL index deletes an expired one within a minute or so.
                 "expires_at": {"$gt": datetime.now(UTC)},
             },
         )
 
-    def confirm_github_link(self, username, password, key):
+    def confirm_github_link(self, username, password, key, *, signup=False):
         """Link the GitHub account that waits under `key`, and report whether it did.
 
-        `password` is the one the user confirmed: the link ends with it. False when
-        none waits, or when the account or the user has a link.
+        `password` is the one the user confirmed: the link ends with it. `signup`
+        takes the account that waited for the user to sign up. False when none
+        waits, or when the account or the user has a link.
         """
-        pending = self.proposed_github_link(username, key)
+        pending = self.proposed_github_link(None if signup else username, key)
         if (
             pending is None
             or not self.github_pending_links.delete_one({"_id": key}).deleted_count
@@ -505,7 +512,7 @@ class UserDb:
         link = {
             "_id": pending["github_id"],
             "login": pending["login"],
-            "user_id": pending["user_id"],
+            "user_id": self._login_state(username)["_id"],
             "link_id": link_id,
             "password_bind": _password_bind(link_id, username, password),
             "linked_at": datetime.now(UTC),

@@ -48,7 +48,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 |------|-----------|---------|----------|-------|
 | `/` | GET | `home` | -- | Redirects to `/tests` (direct) |
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
-| `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub (see [GitHub login](#github-login)) |
+| `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
 | `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link; always redirects |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account after the password |
 | `/logout` | POST | `logout` | -- | CSRF |
@@ -711,6 +711,22 @@ A logout ends the session here and not the one at GitHub, so the next "Login
 with GitHub" in that browser can pass without a question. A logout at GitHub
 ends no session here.
 
+### Registration with GitHub
+
+`/signup` has a "Register with GitHub" button on the same terms. It starts a
+GitHub login whose `next` path is `/signup`, so a visitor whose GitHub account
+is linked is logged in.
+
+Another GitHub account returns to the form and waits for
+`GITHUB_PENDING_LINK_MINUTES`. The form names it beside a checkbox, and fills
+in the username when the GitHub login is a valid one. The visitor chooses the
+password, which the worker needs, types an email address and passes the
+captcha. With the box checked, the new user has the link from the start. When
+the GitHub account no longer waits, the form reports it and creates no user.
+
+An approver accepts the user as any other, and sees the GitHub account on the
+user's page. Until then both logins refuse the user.
+
 ### Logout flow
 
 1. `POST /logout` calls `forget(request)`.
@@ -740,7 +756,9 @@ A user links a GitHub account to their fishtest account on `/user`, and then
 [logs in](#github-login) with either. The section is there when the server has
 the settings of a [GitHub App](deployment.md#github-app).
 
-1. "Link GitHub account" on `/user` stores a flow in the session and redirects
+A [registration](#registration-with-github) can make the link too. On `/user`:
+
+1. "Link GitHub account" stores a flow in the session and redirects
    to GitHub: the OAuth 2.0 authorization code flow with PKCE
    ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)). A flow holds a random
    `state`, a random verifier and the user's name, works once, and lasts 15

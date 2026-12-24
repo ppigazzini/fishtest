@@ -1153,6 +1153,135 @@ class TestCleanup(GitHubTestCase):
             self.assertEqual(collection.count_documents({}), 0)
 
 
+class TestSignup(GitHubTestCase):
+    signup_username = "NewGitHubUser"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(
+            self.userdb.users.delete_many, {"username": self.signup_username}
+        )
+        self.visitor = self.new_client()
+        captcha = mock.patch.dict("os.environ", {"FISHTEST_CAPTCHA_SECRET": "x"})
+        captcha.start()
+        self.addCleanup(captcha.stop)
+
+    def begin(self, client=None, **answer):
+        client = client or self.visitor
+        response = self.post("/login/github", client, next="/signup")
+        state = dict(parse_qsl(urlsplit(response.headers["location"]).query))["state"]
+        return self.callback(client, state=state, **(answer or {"code": "code-1"}))
+
+    def register(self, client=None, **form):
+        captcha = mock.Mock(json=lambda: {"success": True})
+        with mock.patch("fishtest.views.requests.post", return_value=captcha):
+            fields = {
+                "username": self.signup_username,
+                "password": self.signup_password,
+                "password2": self.signup_password,
+                "email": "new-github@example.com",
+                "g-recaptcha-response": "x",
+            }
+            return self.post("/signup", client or self.visitor, **(fields | form))
+
+    def new_user(self):
+        return self.userdb.users.find_one({"username": self.signup_username})
+
+    def linked(self):
+        return self.userdb.github_links.find_one({"_id": 1})
+
+    def test_register_and_link(self):
+        self.assertIn("Register with GitHub", self.page("/signup", self.visitor))
+        self.assertEqual(self.begin(), "/signup")
+        page = self.page("/signup", self.visitor)
+        self.assertIn("<strong>octocat</strong> (id 1)", page)
+        self.assertIn('value="octocat"', page)
+        self.assertNotIn("Register with GitHub", page)
+        self.assertIsNone(self.linked())
+        response = self.register(link_github="1")
+        self.assertEqual(response.headers["location"], "/login")
+        user = self.new_user()
+        self.assertTrue(user["pending"])
+        self.assertEqual(self.linked()["user_id"], user["_id"])
+        # Neither login opens before the approval, and both do after it.
+        self.assertEqual(self.begin(), "/signup")
+        self.assertIn("pending approval", self.page("/signup", self.visitor))
+        self.userdb.users.update_one({"_id": user["_id"]}, {"$set": {"pending": False}})
+        self.assertEqual(self.begin(), "/signup")
+        self.assertIn("octocat", self.page("/user", self.visitor))
+
+    def test_the_visitor_can_decline_the_link(self):
+        self.begin()
+        self.assertEqual(self.register().headers["location"], "/login")
+        self.assertIsNotNone(self.new_user())
+        self.assertIsNone(self.linked())
+        self.assertNotIn("octocat", self.page("/signup", self.visitor))
+
+    def test_an_expired_account_creates_no_user(self):
+        self.begin()
+        self.userdb.github_pending_links.update_many(
+            {}, {"$set": {"expires_at": datetime.now(UTC) - timedelta(seconds=1)}}
+        )
+        response = self.register(link_github="1")
+        self.assertIn("The GitHub request has expired.", response.text)
+        self.assertIsNone(self.new_user())
+
+    def test_an_error_of_the_form_keeps_the_account(self):
+        self.begin()
+        response = self.register(link_github="1", username="x")
+        self.assertIn("(id 1)", response.text)
+        self.assertEqual(self.register(link_github="1").headers["location"], "/login")
+        self.assertIsNotNone(self.linked())
+
+    def test_an_account_linked_in_the_meantime(self):
+        self.begin()
+        key = self.userdb.propose_github_link(
+            self.username, github_login.GitHubAccount(1, "octocat")
+        )
+        self.userdb.confirm_github_link(self.username, self.password, key)
+        self.register(link_github="1")
+        self.assertIsNotNone(self.new_user())
+        self.assertIn("Not linked", self.page("/login", self.visitor))
+        self.assertEqual(self.linked()["user_id"], self.stored()["user_id"])
+
+    def test_a_linked_account_logs_in(self):
+        self.link()
+        self.assertEqual(self.begin(), "/signup")
+        self.assertIn(self.username, self.page("/user", self.visitor))
+
+    def test_the_account_waits_for_this_visitor_alone(self):
+        self.begin()
+        [pending] = self.userdb.github_pending_links.find()
+        for username, signup in ((self.username, False), (None, True)):
+            found = self.userdb.proposed_github_link(username, pending["_id"])
+            self.assertEqual(found is not None, signup)
+        # One of a user is not taken by a sign-up.
+        key = self.userdb.propose_github_link(
+            self.username, github_login.GitHubAccount(2, "hubot")
+        )
+        self.assertFalse(
+            self.userdb.confirm_github_link(
+                self.username, self.password, key, signup=True
+            )
+        )
+        self.assertNotIn("octocat", self.page("/signup", self.new_client()))
+
+    def test_a_cancelled_request_returns_to_the_form(self):
+        with self.assertLogs("fishtest.views", "WARNING"):
+            self.assertEqual(self.begin(error="access_denied"), "/signup")
+        self.assertIn("cancelled", self.page("/signup", self.visitor))
+
+    def test_a_login_no_username_can_hold(self):
+        self.github.account = {"id": 1, "login": "octo-cat"}
+        self.begin()
+        self.assertNotIn('value="octo-cat"', self.page("/signup", self.visitor))
+
+    def test_the_feature_off(self):
+        with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
+            self.assertNotIn("Register with GitHub", self.page("/signup", self.visitor))
+            self.assertEqual(self.register().headers["location"], "/login")
+
+
 class TestNotices(GitHubTestCase):
     def notices(self, client=None, url="/tests"):
         page = self.page(url, client)
