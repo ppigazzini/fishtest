@@ -614,6 +614,30 @@ class TestLink(GitHubTestCase):
         self.confirm()
         self.assertEqual(self.stored()["login"], "hubot")
 
+    def test_a_dead_link_holds_no_account(self):
+        password = "p"  # noqa: S105
+        for deleted in (True, False):
+            with self.subTest(deleted=deleted):
+                self.clear()
+                self.make_other()
+                users = self.userdb.users
+                users.update_one(
+                    {"username": self.other}, {"$set": {"password": password}}
+                )
+                account = github_login.GitHubAccount(1, "octocat")
+                key = self.userdb.propose_github_link(self.other, account)
+                self.assertIsNone(
+                    self.userdb.confirm_github_link(self.other, password, key)
+                )
+                if deleted:
+                    users.delete_one({"username": self.other})
+                else:
+                    users.update_one(
+                        {"username": self.other}, {"$set": {"password": "q"}}
+                    )
+                self.link()
+                self.assertEqual(self.stored()["_id"], 1)
+
     def test_two_requests_for_one_account(self):
         first, second = (
             self.userdb.propose_github_link(
