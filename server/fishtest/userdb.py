@@ -181,7 +181,7 @@ def _login_error(user_message, code, log_message):
     return {"error": user_message, "error_code": code}
 
 
-def _account_state_error(user):
+def _account_state_error(user, address):
     """Return the error that refuses a blocked or pending user a login, or None.
 
     Every login asks it, whatever proved who the user is.
@@ -191,13 +191,13 @@ def _account_state_error(user):
         return _login_error(
             "Your account is blocked.",
             "blocked",
-            f"Login rejected (account blocked): {_quoted(username)}",
+            f"Login rejected (account blocked): {_quoted(username)}, from: {address}",
         )
     if user.get("pending"):
         return _login_error(
             "Your account is pending approval.",
             "pending",
-            f"Login rejected (pending approval): {_quoted(username)}",
+            f"Login rejected (pending approval): {_quoted(username)}, from: {address}",
         )
     return None
 
@@ -258,7 +258,7 @@ class UserDb:
             return _login_error(
                 "Invalid username or password.",
                 "invalid_credentials",
-                f"Login failed (unknown user): {_quoted(username)}",
+                f"Login failed (unknown user): {_quoted(username)}, from: {address}",
             )
 
         if address is not None:
@@ -278,15 +278,15 @@ class UserDb:
             return _login_error(
                 "Invalid username or password.",
                 "invalid_credentials",
-                f"Login failed (wrong password): {_quoted(username)}",
+                f"Login failed (wrong password): {_quoted(username)}, from: {address}",
             )
 
-        return _account_state_error(user) or {
+        return _account_state_error(user, address) or {
             "username": username,
             "authenticated": True,
         }
 
-    def authenticate_github(self, account):
+    def authenticate_github(self, account, address):
         """Return the user a GitHub account is linked to, or an error and its code.
 
         The caller has the account from GitHub itself. The user comes with the
@@ -300,9 +300,9 @@ class UserDb:
                 "Log in with your password to link it.",
                 "unlinked",
                 "Login rejected (GitHub account without a user): "
-                f"id: {account.id}, login: {account.login}",
+                f"id: {account.id}, login: {account.login}, from: {address}",
             )
-        error = _account_state_error(user)
+        error = _account_state_error(user, address)
         if error:
             return error
         # The link and never the user: a login changes nothing of the account.
