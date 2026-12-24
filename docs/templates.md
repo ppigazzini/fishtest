@@ -551,9 +551,13 @@ Reusable partial included by other templates.
 
 ### `signup.html.j2`
 
-| Key | Type |
-|-----|------|
-| `recaptcha_site_key` | string |
+| Key | Type | Description |
+|-----|------|-------------|
+| `recaptcha_site_key` | string | Site key of the captcha |
+| `VALID_USERNAME_PATTERN` | string | Pattern of the username field |
+| `github_signup` | bool | Whether the server has a GitHub App |
+| `github_pending` | dict or `None` | GitHub account that waits for the form (`github_id`, `login`) |
+| `github_username` | string | Username to fill in, or empty |
 
 ### `sprt_calc.html.j2`
 

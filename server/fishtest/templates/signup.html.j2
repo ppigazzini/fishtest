@@ -1,4 +1,5 @@
 {% extends "base.html.j2" %}
+{% from "github_macros.html.j2" import account as github_account %}
 
 {% block title %}Register | Stockfish Testing{% endblock %}
 
@@ -19,6 +20,16 @@
     </div>
   </header>
 
+  {% if github_signup and not github_pending %}
+    <form id="github_signup_form" action="/login/github" method="POST" class="mb-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="/signup">
+      <button type="submit" class="btn btn-secondary w-100">
+        <i class="fa-brands fa-github me-1"></i>Register with GitHub
+      </button>
+    </form>
+  {% endif %}
+
   <form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
@@ -31,6 +42,7 @@
         placeholder="Username"
         pattern="{{ VALID_USERNAME_PATTERN }}"
         title="Only letters and digits and at least 2 long"
+        value="{{ github_username }}"
         required
         autofocus
       >
@@ -110,6 +122,24 @@
         </div>
       </div>
     </div>
+
+    {% if github_pending %}
+      <div class="mb-3 form-check">
+        <input
+          type="checkbox"
+          class="form-check-input"
+          id="link_github"
+          name="link_github"
+          value="1"
+          checked
+        >
+        <label class="form-check-label" for="link_github">
+          Link the GitHub account
+          {{ github_account(github_pending.login, github_pending.github_id) }},
+          to log in with it. The worker needs the password.
+        </label>
+      </div>
+    {% endif %}
 
     <div class="g-recaptcha mb-3" data-sitekey="{{ recaptcha_site_key if recaptcha_site_key is defined else '' }}"></div>
 
