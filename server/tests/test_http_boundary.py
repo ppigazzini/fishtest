@@ -415,6 +415,17 @@ class TestHttpBoundary(unittest.TestCase):
                 element = source[start : source.index(">", start)]
                 self.assertIn('hx-swap="innerMorph"', element)
 
+    def test_the_controls_beside_a_field_are_buttons(self):
+        # A span takes no focus, so the keyboard does not reach it.
+        templates_dir = Path(__file__).resolve().parents[1] / "fishtest" / "templates"
+        for name in ("login", "signup", "user", "github_link"):
+            with self.subTest(template=name):
+                text = (templates_dir / f"{name}.html.j2").read_text(encoding="utf-8")
+                self.assertNotIn('role="button"', text)
+                for control in re.findall(r'<\w+[^>]*"input-group-text[^>]*>', text):
+                    self.assertTrue(control.startswith('<button type="button"'))
+                    self.assertIn("aria-label=", control)
+
     def test_template_post_forms_include_explicit_csrf_token(self):
         templates_dir = Path(__file__).resolve().parents[1] / "fishtest" / "templates"
         form_re = re.compile(
