@@ -92,10 +92,9 @@ no FastAPI dependencies, there are no `app.dependency_overrides`.
 
 **Session middleware**: `FishtestSessionMiddleware` is a pure ASGI middleware
 class; it does not subclass Starlette's `SessionMiddleware`. It signs and
-verifies the `fishtest_session` cookie directly with
-`itsdangerous.TimestampSigner`. Per-request cookie lifetime, the `Secure` flag,
-and forced expiry are driven through `scope["session_max_age"]`,
-`scope["session_secure"]`, and `scope["session_force_clear"]`. It follows the
+verifies the session cookie directly with `itsdangerous.TimestampSigner`.
+Per-request cookie lifetime and forced expiry are driven through
+`scope["session_max_age"]` and `scope["session_force_clear"]`. It follows the
 pure ASGI middleware shape shown below.
 
 **Pure ASGI middleware** (preferred over `BaseHTTPMiddleware`):
@@ -626,6 +625,7 @@ validation fails.
 | `test_views_login_gate.py` | What an anonymous client gets from pages, fragments, polls, and read APIs |
 | `test_views_anonymous_lists.py` | Snapshots behind the default list pages for anonymous requests |
 | `test_api_tokens.py` | API token storage, the `Authorization` header contract, and the `/user` form |
+| `test_session_cookie.py` | The session cookie's name, flags, signature, and keys |
 | `test_session_password.py` | A session starts at a login, and ends with its lifetime or a password change |
 | `test_views_helpers.py` | Shared pagination, parameter, and merge helpers |
 | `test_views_machines.py` | Machines helper behavior plus `/tests/machines` HTTP contracts |

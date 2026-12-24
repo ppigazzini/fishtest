@@ -103,10 +103,12 @@ class TestHttpMiddleware(unittest.TestCase):
         from base64 import b64encode
 
         from fastapi import Request
-        from itsdangerous import TimestampSigner
 
         from fishtest.http.cookie_session import SESSION_COOKIE_NAME
-        from fishtest.http.session_middleware import FishtestSessionMiddleware
+        from fishtest.http.session_middleware import (
+            FishtestSessionMiddleware,
+            session_signer,
+        )
 
         app = self.FastAPI()
         app.add_middleware(FishtestSessionMiddleware, secret_key="test-secret")
@@ -116,7 +118,7 @@ class TestHttpMiddleware(unittest.TestCase):
             return request.session
 
         client = self.TestClient(app)
-        signer = TimestampSigner("test-secret")
+        signer = session_signer("test-secret")
         for payload, session in (
             ({"user": "someone"}, {"user": "someone"}),
             (["user", "someone"], {}),

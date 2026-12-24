@@ -24,7 +24,6 @@ from fishtest.http.cookie_session import (
     CookieSession,
     authenticated_user,
     authenticated_user_from_data,
-    is_https,
     mark_session_force_clear,
     mark_session_max_age,
     password_stamp,
@@ -274,7 +273,6 @@ def commit_session_flags(
             else SESSION_REMEMBER_ME_MAX_AGE_SECONDS
         )
         mark_session_max_age(request, max_age)
-        request.scope["session_secure"] = is_https(request)
     return response
 
 
