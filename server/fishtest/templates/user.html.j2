@@ -79,9 +79,9 @@
           />
           <label for="password" class="d-flex align-items-end">Password</label>
         </div>
-        <span class="input-group-text toggle-password-visibility" role="button">
+        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
           <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-        </span>
+        </button>
       </div>
 
       <div class="input-group mb-3">
@@ -97,9 +97,9 @@
           />
           <label for="password" class="d-flex align-items-end">New Password</label>
         </div>
-        <span class="input-group-text toggle-password-visibility" role="button">
+        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
           <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-        </span>
+        </button>
       </div>
 
       <div class="input-group mb-3">
@@ -113,9 +113,9 @@
           />
           <label for="password2" class="d-flex align-items-end">Repeat Password</label>
         </div>
-        <span class="input-group-text toggle-password-visibility" role="button">
+        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
           <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-        </span>
+        </button>
       </div>
 
       <div class="input-group mb-3">
@@ -129,9 +129,9 @@
           >
           <label for="tests_repo" class="d-flex align-items-end">Tests Repository</label>
         </div>
-        <span class="input-group-text" role="button" data-bs-toggle="modal" data-bs-target="#tests_repo_info_modal">
+        <button type="button" class="input-group-text" data-bs-toggle="modal" data-bs-target="#tests_repo_info_modal" aria-label="About the tests repository">
           <i class="fas fa-question-circle fa-lg pe-none icon-fixed-width"></i>
-        </span>
+        </button>
       </div>
 
       <div id="tests_repo_info_modal" class="modal fade" tabindex="-1" aria-labelledby="tests_repo_info_modal_label" aria-hidden="true">
@@ -155,9 +155,9 @@
           />
         <label for="github_token" class="d-flex align-items-end">GitHub personal access token</label>
         </div>
-        <span class="input-group-text" role="button" data-bs-toggle="modal" data-bs-target="#github_token_info_modal">
+        <button type="button" class="input-group-text" data-bs-toggle="modal" data-bs-target="#github_token_info_modal" aria-label="About the personal access token">
           <i class="fas fa-question-circle fa-lg pe-none icon-fixed-width"></i>
-        </span>
+        </button>
       </div>
 
       <div id="github_token_info_modal" class="modal fade" tabindex="-1" aria-labelledby="github_token_info_modal_label" aria-hidden="true">
@@ -313,9 +313,9 @@
             />
             <label for="api_token_password" class="d-flex align-items-end">Password</label>
           </div>
-          <span class="input-group-text toggle-password-visibility" role="button">
+          <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
             <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-          </span>
+          </button>
         </div>
         <div class="form-floating mb-3">
           <select class="form-select" id="api_token_scope" name="api_token_scope">
@@ -391,9 +391,9 @@
               />
               <label for="github_password" class="d-flex align-items-end">Password</label>
             </div>
-            <span class="input-group-text toggle-password-visibility" role="button">
+            <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
               <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-            </span>
+            </button>
           </div>
           <button name="github" value="unlink" type="submit" class="btn btn-danger w-100">
             Unlink GitHub account
