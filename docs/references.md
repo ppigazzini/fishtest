@@ -626,7 +626,7 @@ validation fails.
 | `test_views_login_gate.py` | What an anonymous client gets from pages, fragments, polls, and read APIs |
 | `test_views_anonymous_lists.py` | Snapshots behind the default list pages for anonymous requests |
 | `test_api_tokens.py` | API token storage, the `Authorization` header contract, and the `/user` form |
-| `test_session_password.py` | A session ends when the password of its user changes |
+| `test_session_password.py` | A session starts at a login, and ends with its lifetime or a password change |
 | `test_views_helpers.py` | Shared pagination, parameter, and merge helpers |
 | `test_views_machines.py` | Machines helper behavior plus `/tests/machines` HTTP contracts |
 | `test_views_run.py` | Run-form validation, SPSA parsing, permissions, and run action routes |

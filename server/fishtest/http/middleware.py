@@ -177,9 +177,9 @@ class AttachRequestStateMiddleware:
 class ClearInvalidSessionMiddleware:
     """Empty a session that is no longer valid.
 
-    The session of a blocked, pending or removed user, or one from before the last
-    password change, continues as an anonymous request, so a public page stays
-    served and a login-only route meets its usual answer.
+    The session of a blocked, pending or removed user, one past its lifetime, or one
+    from before the last password change, continues as an anonymous request, so a
+    public page stays served and a login-only route meets its usual answer.
     """
 
     def __init__(self, app: ASGIApp) -> None:

@@ -19,9 +19,11 @@ from starlette.requests import HTTPConnection
 from valgebra import ValidationError, Validator
 
 from fishtest.http.cookie_session import (
+    AUTHENTICATED_AT_KEY,
     DEFAULT_SAMESITE,
     SESSION_COOKIE_NAME,
     SESSION_STAMP_KEY,
+    session_seconds_left,
 )
 from fishtest.http.settings import SESSION_COOKIE_VALUE_MAX_BYTES
 
@@ -170,7 +172,8 @@ def _max_age_from_session_data(
     typed_session_data = cast("dict[str, object]", session_data)
     value = typed_session_data.get("remember_max_age")
     if isinstance(value, int) and value >= 0:
-        return value
+        # The browser drops the cookie when the server ends the login.
+        return session_seconds_left(typed_session_data)
     return fallback
 
 
@@ -290,6 +293,7 @@ def _enforce_size_limit(
     for key in (
         "user",
         SESSION_STAMP_KEY,
+        AUTHENTICATED_AT_KEY,
         "csrf_token",
         "created_at",
         "updated_at",

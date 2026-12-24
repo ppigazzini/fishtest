@@ -3,6 +3,7 @@
 import atexit
 import os
 import re
+import time
 import unittest
 from typing import Any
 
@@ -218,9 +219,14 @@ def set_session(client: Any, session: dict[str, object]) -> None:
     from fishtest.http.session_middleware import _encode_cookie_value
 
     signer = TimestampSigner(session_secret_key())
-    # Drop the cookie a login set, so the request carries this session alone.
-    client.cookies.delete(SESSION_COOKIE_NAME)
-    client.cookies.set(SESSION_COOKIE_NAME, _encode_cookie_value(session, signer))
+    # Under the host's domain, as the cookie of a response, so each replaces the
+    # other and a request carries one session.
+    client.cookies.set(
+        SESSION_COOKIE_NAME,
+        _encode_cookie_value(session, signer),
+        domain="testserver.local",
+        path="/",
+    )
 
 
 def ensure_active_user(userdb: Any, username: str) -> str:
@@ -243,6 +249,7 @@ def authenticate_client(client: Any, *, username: str) -> None:
     A session needs a user record, so a user that does not exist is created.
     """
     from fishtest.http.cookie_session import (
+        AUTHENTICATED_AT_KEY,
         SESSION_STAMP_KEY,
         password_stamp,
     )
@@ -253,6 +260,7 @@ def authenticate_client(client: Any, *, username: str) -> None:
         {
             "user": username,
             SESSION_STAMP_KEY: password_stamp(username, password),
+            AUTHENTICATED_AT_KEY: int(time.time()),
         },
     )
 

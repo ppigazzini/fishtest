@@ -1035,7 +1035,7 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertIn("?x=", data["static_url"])
 
     def test_session_remember_commit_cookie(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         app = self._build_app()
@@ -1044,7 +1044,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _remember_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester", max_age=60)
+            start_session(shim, "Tester", "test-password", max_age=60)
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response
@@ -1083,7 +1083,7 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertIn("expires=", cookie_lower)
 
     def test_session_remember_max_age_persists_across_requests(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         # A session lasts only while it matches an active user and password.
@@ -1094,7 +1094,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _remember_persist_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester", max_age=60, password=password)
+            start_session(shim, "Tester", password, max_age=60)
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response
@@ -1115,10 +1115,10 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertEqual(touch_response.status_code, 200)
         touch_cookie = touch_response.headers.get("set-cookie", "")
         self.assertIn("fishtest_session=", touch_cookie)
-        self.assertIn("Max-Age=60", touch_cookie)
+        self.assertRegex(touch_cookie, r"Max-Age=(60|5\d);")
 
     def test_session_non_remember_cookie_stays_session_scoped(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         app = self._build_app()
@@ -1127,7 +1127,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _remember_session_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester")
+            start_session(shim, "Tester", "test-password")
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response
@@ -1163,7 +1163,7 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertIsNone(response.headers.get("set-cookie"))
 
     def test_session_remember_then_non_remember_drops_max_age(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         app = self._build_app()
@@ -1172,7 +1172,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _login_remember_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester", max_age=60)
+            start_session(shim, "Tester", "test-password", max_age=60)
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response
@@ -1181,7 +1181,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _login_session_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester")
+            start_session(shim, "Tester", "test-password")
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response
@@ -1199,7 +1199,7 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertNotIn("Max-Age=", session_cookie)
 
     def test_session_remember_marks_secure_for_https(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         app = self._build_app()
@@ -1208,7 +1208,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _remember_https_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester", max_age=60)
+            start_session(shim, "Tester", "test-password", max_age=60)
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response
@@ -1221,7 +1221,7 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertIn("secure", attrs)
 
     def test_session_remember_max_age_survives_size_limit_shrink(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         # A session lasts only while it matches an active user and password.
@@ -1232,7 +1232,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _remember_large_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester", max_age=60, password=password)
+            start_session(shim, "Tester", password, max_age=60)
             session.data["blob"] = "x" * 20000
             response = Response("ok")
             commit_session_response(request, session, shim, response)
@@ -1256,7 +1256,7 @@ class TestHttpBoundary(unittest.TestCase):
         inspect_response = client.get("/inspect")
         self.assertEqual(inspect_response.status_code, 200)
         inspect_cookie = inspect_response.headers.get("set-cookie", "")
-        self.assertIn("Max-Age=60", inspect_cookie)
+        self.assertRegex(inspect_cookie, r"Max-Age=(60|5\d);")
         inspect_body = inspect_response.json()
         self.assertFalse(inspect_body["has_blob"])
         self.assertEqual(inspect_body["remember_max_age"], 60)
@@ -1281,7 +1281,7 @@ class TestHttpBoundary(unittest.TestCase):
         self.assertNotIn("Max-Age=", cookie)
 
     def test_session_remember_zero_max_age_is_emitted(self):
-        from fishtest.http.boundary import commit_session_response, remember
+        from fishtest.http.boundary import commit_session_response, start_session
         from fishtest.http.cookie_session import load_session
 
         app = self._build_app()
@@ -1290,7 +1290,7 @@ class TestHttpBoundary(unittest.TestCase):
         async def _remember_zero_probe(request: Request):
             session = load_session(request)
             shim = SimpleNamespace(session=session, _remember=False, _forget=False)
-            remember(shim, "Tester", max_age=0)
+            start_session(shim, "Tester", "test-password", max_age=0)
             response = Response("ok")
             commit_session_response(request, session, shim, response)
             return response

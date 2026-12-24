@@ -36,7 +36,7 @@ from fishtest.http.boundary import (
     commit_session_response,
     csrf_or_403,
     forget,
-    remember,
+    start_session,
 )
 from fishtest.http.cookie_session import (
     SESSION_STAMP_KEY,
@@ -403,6 +403,8 @@ class _TestsRunTablesFragmentContext(TypedDict, total=False):
 class _ViewRouteConfig(TypedDict, total=False):
     renderer: str
     require_csrf: bool
+    # The view sends a logged-in user home and reads no form.
+    anonymous_only: bool
     require_primary: bool
     request_method: _RouteMethods
     direct: bool
@@ -532,14 +534,19 @@ async def _read_post(
     cfg: _ViewRouteConfig,
     session: CookieSession,
 ) -> FormData:
-    """Read a POST form within its bounds, and check its CSRF token if asked."""
+    """Read a POST form within its bounds, and check its CSRF token if asked.
+
+    A login makes a new token, so a login form left open in another tab holds an
+    old one. An `anonymous_only` view answers it by sending the user home.
+    """
     _check_form_body(request)
     post = await request.form(
         max_files=FORM_MAX_FILES,
         max_fields=FORM_MAX_FIELDS,
         max_part_size=FORM_MAX_PART_SIZE,
     )
-    if cfg.get("require_csrf"):
+    ignored = cfg.get("anonymous_only") and authenticated_user(session)
+    if cfg.get("require_csrf") and not ignored:
         csrf_or_403(
             request=request,
             session=session,
@@ -877,16 +884,15 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
             address=request.remote_addr,
         )
         if "error" not in token:
-            if remember_me_checked:
-                remember(
-                    request,
-                    username,
-                    max_age=SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
-                    password=password,
-                )
-            else:
-                # Session ends when the browser is closed
-                remember(request, username, password=password)
+            # Without Remember me the cookie ends with the browser's session.
+            start_session(
+                request,
+                username,
+                password,
+                max_age=(
+                    SESSION_REMEMBER_ME_MAX_AGE_SECONDS if remember_me_checked else None
+                ),
+            )
             next_page = (
                 _local_redirect_path(request.params.get("next"))
                 or _local_redirect_path(came_from)
@@ -4164,7 +4170,8 @@ def tests_view(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # n
 
 # Each entry: (view_function, path, config_dict)
 # Config keys: renderer, require_csrf, require_primary, request_method,
-# login_required (a predicate over an anonymous request, called before the view)
+# login_required (a predicate over an anonymous request, called before the view),
+# anonymous_only (the view sends a logged-in user home and reads no form)
 # Special: direct=True bypasses _dispatch_view
 # (for pure redirects, no DB/session needed)
 _VIEW_ROUTES: list[_ViewRoute] = [
@@ -4175,6 +4182,7 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         {
             "renderer": "login.html.j2",
             "require_csrf": True,
+            "anonymous_only": True,
             "request_method": ("GET", "POST"),
         },
     ),
@@ -4203,6 +4211,7 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         {
             "renderer": "signup.html.j2",
             "require_csrf": True,
+            "anonymous_only": True,
             "request_method": ("GET", "POST"),
         },
     ),

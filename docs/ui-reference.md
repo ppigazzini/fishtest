@@ -320,7 +320,9 @@ following steps in order:
    `UI_FORM_MAX_PART_SIZE_BYTES` (`http/settings.py`); an uploaded file goes
    to disk, and any other field stays in memory.
 3. **CSRF enforcement** -- if `require_csrf` is set, validates the token from
-   the form field or `X-CSRF-Token` header against the session token.
+   the form field or `X-CSRF-Token` header against the session token. A
+   logged-in user's POST to an `anonymous_only` route, `/login` or `/signup`,
+   needs none: the handler reads no form and answers with a redirect to `/`.
 4. **`_ViewContext` construction** -- bundles request, session, POST data,
    path params, and DB handles into a single object passed to the handler.
 5. **Primary-instance guard** -- if `require_primary` is set and the instance
@@ -381,10 +383,27 @@ Cookie ownership is split intentionally:
 | `csrf_token` | string | CSRF token (generated on first access) |
 | `flashes` | dict | Flash message queues (`error`, `warning`, default) |
 | `created_at` | string | ISO timestamp of session creation |
-| `remember_max_age` | int | Cookie max-age in seconds after a "remember me" login |
+| `remember_max_age` | int | Lifetime in seconds of a "remember me" login |
 | `password_stamp` | string | Stamp of the password the user logged in with |
+| `authenticated_at` | int | Epoch time of the login |
 
 ### Session validity
+
+A login starts a new session. Nothing of the anonymous session before it
+carries over, its CSRF token included, so whoever planted or read that session
+holds nothing of the user's.
+
+A login lasts 400 days with Remember me (`SESSION_REMEMBER_ME_MAX_AGE_SECONDS`)
+and 30 days without (`SESSION_MAX_AGE_SECONDS`), counted from the login. Using
+the session does not extend it. The server checks the lifetime on every request,
+and the `Max-Age` of a Remember me cookie is the time left. A session with no
+`authenticated_at` counts from its `created_at`, and one with neither counts as
+logged out.
+
+Two limits differ from
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
+2.1.3: a Remember me login outlasts the 30 days it recommends, and no session
+ends for inactivity.
 
 A login stamps the session with an HMAC of the username and password, keyed with
 the session signing key. The cookie is signed and not encrypted, so it carries
@@ -392,7 +411,7 @@ the stamp and not the password.
 
 Every request with a logged-in session compares the stamp with the current
 password in the database, so a change reaches every instance at once. A session
-that does not match counts as logged out:
+that does not match, or is past its lifetime, counts as logged out:
 
 - On page routes, `ClearInvalidSessionMiddleware` empties it, and the request
   continues as an anonymous request.
@@ -404,12 +423,13 @@ database ends all of them. The session of a blocked, pending or removed user, an
 a session with no stamp, also count as logged out.
 
 Logging out clears the cookie in that browser. It does not end a copy of the
-cookie held elsewhere, which stays valid until the password changes.
+cookie held elsewhere, which stays valid until the password changes or its
+lifetime ends.
 
 ### Per-request overrides
 
-- `scope["session_max_age"]` -- overrides cookie `Max-Age` (used by "remember
-  me": 400 days, `SESSION_REMEMBER_ME_MAX_AGE_SECONDS`).
+- `scope["session_max_age"]` -- overrides cookie `Max-Age` (used by a "remember
+  me" login).
 - `scope["session_secure"]` -- overrides the `Secure` flag.
 - `scope["session_force_clear"]` -- forces an expired cookie on the response
   (used by logout).
@@ -436,8 +456,9 @@ The UI uses two cookie families with different ownership and lifecycles:
     pages and fragments alike. The middleware emits `Set-Cookie` whenever the
     session dict is non-empty, so every `_dispatch_view` response sets the
     session cookie.
-4. On login, `remember()` writes `session["user"]` and optionally stores a
-    persistent max-age marker for "remember me" behavior.
+4. On login, `start_session()` empties the session, writes the user, the
+    password stamp and the login time, and stores the lifetime of a "remember
+    me" login.
 5. On logout, `forget()` clears the session and marks the response to emit an
     expired cookie.
 6. `commit_session_response()` translates those flags into request-scope
@@ -501,7 +522,8 @@ while letting low-risk UI preferences remain simple, readable browser state.
 
 ## CSRF protection
 
-- A token is generated per session on first access (`CookieSession.get_csrf_token()`).
+- A token is generated per session on first access (`CookieSession.get_csrf_token()`),
+  so a login gets a new one.
 - Validated on every UI POST when `require_csrf` is set in the route config.
 - The token can be submitted as:
   - A form field `csrf_token`.
@@ -610,8 +632,8 @@ page metadata.
    account is counted. A wrong password on the `/user` page, where a token is
    created or the password changed, counts the same, so a stolen session
    gains no free guesses.
-5. On success, `remember(request, username, password=password)` sets
-   `session["user"]` and `session["password_stamp"]`.
+5. On success, `start_session()` replaces the anonymous session with one that
+   holds the user (see [Session validity](#session-validity)).
 6. Checked Remember me emits a persistent signed session cookie using the
    shared remember-me lifetime. Unchecked login keeps the auth cookie scoped to
    the current browser session.
