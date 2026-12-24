@@ -999,6 +999,20 @@ class TestLogin(GitHubTestCase):
         # The login page a 403 shows posts to its own address, and has no button.
         self.assertNotIn("Login with GitHub", response.text)
 
+    def test_the_button_names_what_the_site_reads(self):
+        for url, label in (
+            ("/login", "Login with GitHub"),
+            ("/signup", "Register with GitHub"),
+        ):
+            with self.subTest(url=url):
+                page = self.page(url, self.visitor)
+                button = page.partition('action="/login/github"')[2]
+                button = button.partition("</form>")[0]
+                self.assertIn(label, button)
+                self.assertIn("only the id and login of your GitHub account", button)
+                # The logo needs the permission of GitHub.
+                self.assertNotIn("fa-github", button)
+
     def test_the_login_leads_to_the_page_asked_for(self):
         page = self.page("/upload", self.visitor)
         self.assertIn('name="next" value="/upload"', page)

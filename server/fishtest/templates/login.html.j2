@@ -73,8 +73,11 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="next" value="{{ github_next }}">
       <button type="submit" class="btn btn-secondary w-100">
-        <i class="fa-brands fa-github me-1"></i>Login with GitHub
+        Login with GitHub
       </button>
+      <p class="form-text text-center mb-0">
+        Fishtest reads only the id and login of your GitHub account.
+      </p>
     </form>
   {% endif %}
 </div>
