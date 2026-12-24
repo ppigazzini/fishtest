@@ -40,10 +40,12 @@ from fishtest.http.boundary import (
     start_session,
 )
 from fishtest.http.cookie_session import (
+    GITHUB_STAMP_KEY,
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
     dismiss_github_notices,
+    github_stamp,
     password_stamp,
 )
 from fishtest.http.csrf import csrf_token_from_form
@@ -68,6 +70,7 @@ from fishtest.http.settings import (
     FINISHED_FILTER_MAX_COUNT_ANON,
     NNS_MAX_ALL,
     NNS_PAGE_SIZE,
+    SESSION_MAX_AGE_SECONDS,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
     TASKS_MAX_ALL,
     TASKS_PAGE_SIZE,
@@ -859,6 +862,19 @@ def _set_login_remember_me_cookie(
     )
 
 
+def _login_error_message(token: dict[str, Any]) -> str:
+    message = token["error"]
+    # `error_code` is a stable contract from `UserDb.authenticate()`.
+    if token.get("error_code") == "pending":
+        message += (
+            " If you recently registered to fishtest, "
+            "a person will now manually approve your new account, to avoid spam. "
+            "This is usually quick, but sometimes takes a few hours. "
+            "Thank you!"
+        )
+    return message
+
+
 def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     _append_no_store_headers(request)
     userid = request.authenticated_userid
@@ -869,6 +885,11 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     if referrer == login_url:
         referrer = "/"  # never use the login form itself as came_from
     came_from = request.params.get("came_from", referrer)
+    next_page = (
+        _local_redirect_path(request.params.get("next"))
+        or _local_redirect_path(came_from)
+        or "/"
+    )
     remember_me_checked = _login_remember_me_checked(request)
 
     if request.method == "POST":
@@ -895,23 +916,11 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
                     SESSION_REMEMBER_ME_MAX_AGE_SECONDS if remember_me_checked else None
                 ),
             )
-            next_page = (
-                _local_redirect_path(request.params.get("next"))
-                or _local_redirect_path(came_from)
-                or "/"
-            )
+            request.userdb.log_login(username, "password", request.remote_addr)
             return RedirectResponse(url=next_page, status_code=302)
-        message = token["error"]
-        # `error_code` is a stable contract from `UserDb.authenticate()`.
-        if token.get("error_code") == "pending":
-            message += (
-                " If you recently registered to fishtest, "
-                "a person will now manually approve your new account, to avoid spam. "
-                "This is usually quick, but sometimes takes a few hours. "
-                "Thank you!"
-            )
-        request.session.flash(message, "error")
+        request.session.flash(_login_error_message(token), "error")
     return {
+        "github_next": next_page if github_login.github_app() else None,
         "remember_me_checked": remember_me_checked,
         "remember_me_cookie_name": LOGIN_REMEMBER_ME_COOKIE_NAME,
     }
@@ -2033,7 +2042,7 @@ def _api_token_rows(
     return rows
 
 
-# === Linked GitHub account ===
+# === GitHub account ===
 _GITHUB_PENDING_KEY = "github_pending"
 
 
@@ -2054,6 +2063,26 @@ def _to_profile(
     return RedirectResponse(url="/user", status_code=303)
 
 
+def github_start(request: _ViewContext) -> RedirectResponse:
+    """Send a visitor to GitHub, to log in with the linked account."""
+    _append_no_store_headers(request)
+    app = _github_app()
+    if request.authenticated_userid:
+        return home(request)
+    next_page = _local_redirect_path(_form_string_value(request.POST, "next")) or "/"
+    if request.host.lower() != urlsplit(app.site_url).netloc.lower():
+        # GitHub answers on the public host, which has a session of its own.
+        url = f"{app.site_url}{_login_url(next_page)}"
+    else:
+        url = github_login.start_flow(
+            request.session.data,
+            app,
+            user=None,
+            next_page=next_page,
+        )
+    return RedirectResponse(url=url, status_code=303)
+
+
 def _start_github_link(request: _ViewContext, userid: str) -> RedirectResponse:
     """Send a user to GitHub, to choose the account to link."""
     app = _github_app()
@@ -2067,7 +2096,7 @@ def _start_github_link(request: _ViewContext, userid: str) -> RedirectResponse:
 
 
 def github_callback(request: _ViewContext) -> RedirectResponse:
-    """Take GitHub's answer, and ask for the password before anything is linked."""
+    """Take GitHub's answer: log a visitor in, or ask a user to confirm the link."""
     _append_no_store_headers(request)
     app = _github_app()
     userid = request.authenticated_userid
@@ -2075,8 +2104,8 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
         request.session.data,
         request.params.get("state", ""),
     )
-    if flow is None or not userid or flow["user"] != userid:
-        return _to_profile(request, "The GitHub request has expired. Try again.")
+    if flow is None or flow["user"] != userid:
+        return _github_refused(request, "The GitHub request has expired. Try again.")
     try:
         account = github_login.authorized_account(app, flow, request.params)
     except github_login.GitHubLoginError as e:
@@ -2086,12 +2115,58 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
             request.remote_addr,
             e.reason,
         )
-        return _to_profile(request, str(e))
+        return _github_refused(request, str(e), next_page=flow["next"])
+    if userid is None:
+        return _github_log_in(request, app, account, next_page=flow["next"])
     request.session.data[_GITHUB_PENDING_KEY] = request.userdb.propose_github_link(
         userid,
         account,
     )
     return RedirectResponse(url="/login/github/link", status_code=303)
+
+
+def _github_refused(
+    request: _ViewContext,
+    message: str,
+    *,
+    next_page: str = "/",
+) -> RedirectResponse:
+    """Say why on the page the flow began on, whose address holds no code."""
+    if request.authenticated_userid:
+        return _to_profile(request, message)
+    request.session.flash(message, "error")
+    return RedirectResponse(url=_login_url(next_page), status_code=303)
+
+
+def _github_log_in(
+    request: _ViewContext,
+    app: github_login.GitHubApp,
+    account: github_login.GitHubAccount,
+    *,
+    next_page: str,
+) -> RedirectResponse:
+    """Log in the user the GitHub account is linked to."""
+    token = request.userdb.authenticate_github(account)
+    if "error" in token:
+        # The password login then leads to the page that links the account.
+        unlinked = token["error_code"] == "unlinked"
+        return _github_refused(
+            request,
+            _login_error_message(token),
+            next_page="/user" if unlinked else next_page,
+        )
+    # The choice of the login page. Without Remember me the cookie ends with the
+    # browser's session.
+    remember_me = _login_remember_me_checked(request)
+    start_session(
+        request,
+        token["username"],
+        token["password"],
+        max_age=SESSION_MAX_AGE_SECONDS if remember_me else None,
+        link_stamp=github_stamp(token["link_id"], app.client_secret),
+    )
+    request.userdb.log_login(token["username"], "github", request.remote_addr)
+    return RedirectResponse(url=next_page, status_code=303)
 
 
 def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
@@ -2147,6 +2222,8 @@ def _apply_github_form(
         password = _form_string_value(request.POST, "github_password").strip()
         if _confirm_password(request, user_data, password):
             request.userdb.remove_github_link(user_name, "unlinked")
+            # The password now vouches for the session of a GitHub login.
+            request.session.data.pop(GITHUB_STAMP_KEY, None)
     return RedirectResponse(url=request.path, status_code=303)
 
 
@@ -2260,6 +2337,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                     user_name,
                     new_password,
                 )
+                request.session.data.pop(GITHUB_STAMP_KEY, None)
         elif "blocked" in request.POST and request.POST["blocked"].isdigit():
             user_data["blocked"] = bool(int(request.POST["blocked"]))
             request.session.flash(
@@ -4350,6 +4428,11 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         },
     ),
     (logout, "/logout", {"require_csrf": True, "request_method": "POST"}),
+    (
+        github_start,
+        "/login/github",
+        {"require_csrf": True, "anonymous_only": True, "request_method": "POST"},
+    ),
     (github_callback, "/login/github/callback", {}),
     (
         github_confirm,

@@ -34,7 +34,7 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 | `FISHTEST_JINJA_TEMPLATES_DIR` | No | auto | Override Jinja2 templates directory |
 | `FISHTEST_STATIC_DIR` | No | the package's `static/` | Override the directory mounted at `/static` |
 | `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit, when its credential holds none |
-| `FISHTEST_GITHUB_CLIENT_ID` | No | -- | Client id of the [GitHub App](#github-app). It is public. Linking GitHub accounts needs it, the client secret and `FISHTEST_URL`; without any of them it is off |
+| `FISHTEST_GITHUB_CLIENT_ID` | No | -- | Client id of the [GitHub App](#github-app). It is public. Linking GitHub accounts and logging in with them needs it, the client secret and `FISHTEST_URL`; without any of them both are off |
 | `FISHTEST_GITHUB_CLIENT_SECRET` | No | -- | Client secret of the GitHub App, when its credential holds none |
 | `OPENAPI_URL` | No | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` (development-only) |
 | `MCP_PATH` | No | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
@@ -86,6 +86,7 @@ from it with HMAC-SHA256, so what one key signs is valid for no other use:
 |-----|-----|
 | `fishtest session cookie` | HMAC-SHA256 of the session cookie |
 | `fishtest password stamp` | HMAC-SHA256 of the username and password a login stamps on its session |
+| `fishtest GitHub stamp` | HMAC-SHA256 of the link id and client secret a GitHub login stamps on its session |
 
 In production, keep each secret encrypted in `/etc/credstore.encrypted`, a
 directory only root reads, and out of the unit and its environment:
@@ -152,8 +153,9 @@ sudo rm /etc/fishtest/secrets.env && sudo rmdir /etc/fishtest
 
 ## GitHub App
 
-Users [link a GitHub account](ui-reference.md#github-account) through a GitHub
-App that asks for no permission. Register one app per site, under GitHub's
+Users [link a GitHub account](ui-reference.md#github-account) and
+[log in with it](ui-reference.md#github-login) through a GitHub App that asks
+for no permission. Register one app per site, under GitHub's
 Developer settings, with:
 
 | Setting | Value |
@@ -178,11 +180,31 @@ Set `Environment="FISHTEST_GITHUB_CLIENT_ID=..."` in the unit, create the
 [indexes](#database-indexes), then reload systemd and restart the instances.
 
 To replace the client secret, generate a second one, encrypt it in place of the
-first, restart the instances, and delete the first at GitHub.
+first, restart the instances, and delete the first at GitHub. A new client
+secret ends every session of a GitHub login.
 
 The server stores the GitHub id and login of a linked account and no token of
 GitHub. The log names the user, the id and the login at each change of a link,
-and the user and client address of an authorization that failed.
+the user, method and client address at each login, and the client address of an
+authorization that failed.
+
+### After a leak
+
+When the client secret leaked, or linked GitHub accounts are misused:
+
+1. Delete the client secret at GitHub. No GitHub login or link succeeds from
+   then on.
+2. Unset `FISHTEST_GITHUB_CLIENT_ID` and restart the instances. Every session of
+   a GitHub login ends, and password logins go on.
+3. On the page of each user whose GitHub account is suspect, an approver removes
+   the link. This works without the client id.
+4. Change the password of a user whose password leaked too. That ends the user's
+   sessions, API tokens and link.
+5. Generate a new client secret, encrypt it as above, set the client id, and
+   restart the instances. The sessions of step 2 do not come back.
+
+Replace the cookie signing secret only when it leaked itself: that ends every
+session, and no link.
 
 ## Primary / secondary instance model
 

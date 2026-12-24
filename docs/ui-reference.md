@@ -48,7 +48,8 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 |------|-----------|---------|----------|-------|
 | `/` | GET | `home` | -- | Redirects to `/tests` (direct) |
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
-| `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer (see [GitHub account](#github-account)); always redirects |
+| `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub (see [GitHub login](#github-login)) |
+| `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link; always redirects |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account after the password |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
@@ -323,7 +324,7 @@ following steps in order:
    to disk, and any other field stays in memory.
 3. **CSRF enforcement** -- if `require_csrf` is set, validates the token from
    the form field or `X-CSRF-Token` header against the session token. A
-   logged-in user's POST to an `anonymous_only` route, `/login` or `/signup`,
+   logged-in user's POST to an `anonymous_only` route, such as `/login`,
    needs none: the handler reads no form and answers with a redirect to `/`.
 4. **`_ViewContext` construction** -- bundles request, session, POST data,
    path params, and DB handles into a single object passed to the handler.
@@ -396,6 +397,7 @@ Cookie ownership is split intentionally:
 | `remember_max_age` | int | Lifetime in seconds of a "remember me" login |
 | `password_stamp` | string | Stamp of the password the user logged in with |
 | `authenticated_at` | int | Epoch time of the login |
+| `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
 | `github_pending` | string | Key of the GitHub account that waits for the password |
 | `github_notices_seen` | int | Time in milliseconds of the newest GitHub notice dismissed |
@@ -419,12 +421,19 @@ Two limits differ from
 ends for inactivity.
 
 A login stamps the session with an HMAC of the username and password, under a
-key [derived](deployment.md#secrets) from the cookie signing secret. The cookie is signed and not encrypted, so it carries
-the stamp and not the password.
+key [derived](deployment.md#secrets) from the cookie signing secret. The cookie
+is signed and not encrypted, so it carries the stamp and not the password.
 
-Every request with a logged-in session compares the stamp with the current
-password in the database, so a change reaches every instance at once. A session
-that does not match, or is past its lifetime, counts as logged out:
+A GitHub login lasts 30 days, with Remember me too. It stamps the session with
+the password as well, and with an HMAC of the link's random id and the client
+secret of the GitHub App. The session also ends with the link and with a new
+client secret, and counts as logged out while the server lacks the settings of
+the GitHub App. A later link of the same GitHub account has a new id and brings
+no session back.
+
+Every request with a logged-in session compares the stamps with the current
+password and link in the database, so a change reaches every instance at once. A
+session that does not match, or is past its lifetime, counts as logged out:
 
 - On page routes, `ClearInvalidSessionMiddleware` empties it, and the request
   continues as an anonymous request.
@@ -630,6 +639,22 @@ page metadata.
 
 ## Authentication
 
+### Login pathways
+
+| Pathway | Proves | Opens | Lasts | Ends early with |
+|---------|--------|-------|-------|-----------------|
+| Password, on `/login` | the password | page routes and `/api`, with all the user's rights | 400 days with Remember me, 30 without | a password change |
+| [GitHub](#github-login), on `/login` | the linked GitHub account | the same | 30 days | a password change, the end of the link, a new client secret |
+| [API token](#api-tokens) | the token | `/api` and `/mcp`, by its scope | the lifetime chosen for it | a password change, a block, a revocation |
+| Password in the request body | the password | the worker endpoints | one request | -- |
+
+Each pathway refuses a blocked and a pending user. The password is asked again
+to change it, to create or revoke a token, and to link or unlink a GitHub
+account, whichever login made the session. An approver has the same rights after
+either login, so an approver's GitHub account needs the protection of the
+password: GitHub does not tell the server whether the login there used a second
+factor, or when it happened.
+
 ### Login flow
 
 1. `GET /login` renders the Remember me checkbox checked by default.
@@ -654,6 +679,37 @@ page metadata.
    checkbox choice survives later browser starts.
 8. Redirect to the `next` path, else the `came_from` path, when it stays on
    this site; otherwise to `/`.
+
+The server log names the user, the method (`password` or `github`) and the
+client address of each login.
+
+### GitHub login
+
+The login page has a "Login with GitHub" button when the server has the
+settings of a [GitHub App](deployment.md#github-app). It logs in the user the
+GitHub account is [linked](#github-account) to, and creates no user.
+
+1. `POST /login/github` stores a flow in the session and redirects to GitHub, as
+   for a link. A flow of a login holds no user, and the `next` path when it
+   stays on this site and takes at most 256 bytes in the cookie.
+2. `GET /login/github/callback` accepts an answer only with the `state` of a
+   flow in the same session, and reads the account's id from GitHub.
+3. `UserDb.authenticate_github()` finds the link by that id. A blocked or
+   pending user gets the messages of the password login. A login refreshes the
+   GitHub login and the time shown on the account page, and changes nothing of
+   the user.
+4. On success, `start_session()` replaces the anonymous session, and the
+   browser goes to the `next` path. The Remember me choice of the login page
+   decides whether the cookie outlives the browser.
+
+A GitHub account linked to no user returns to the login page, whose password
+login then opens `/user`, where the account can be linked. Failed passwords
+count against no GitHub login. Every answer of the callback is a redirect to an
+address without the code of GitHub.
+
+A logout ends the session here and not the one at GitHub, so the next "Login
+with GitHub" in that browser can pass without a question. A logout at GitHub
+ends no session here.
 
 ### Logout flow
 
@@ -680,9 +736,9 @@ and what revokes a token.
 
 ### GitHub account
 
-A user links a GitHub account to their fishtest account on `/user`. The section
-is there when the server has the settings of a
-[GitHub App](deployment.md#github-app).
+A user links a GitHub account to their fishtest account on `/user`, and then
+[logs in](#github-login) with either. The section is there when the server has
+the settings of a [GitHub App](deployment.md#github-app).
 
 1. "Link GitHub account" on `/user` stores a flow in the session and redirects
    to GitHub: the OAuth 2.0 authorization code flow with PKCE
@@ -710,6 +766,10 @@ A link ends when:
 - an approver removes it on the user's page, or blocks or unblocks the user;
 - the user is removed.
 
+The end of a link ends every session a GitHub login made under it. The session
+that unlinks the account or changes the password goes on, since it gave the
+password.
+
 Every session of the user shows a notice of each change of the link on every
 page, until that session dismisses it. A new login shows the changes of the last
 `GITHUB_NOTICE_DAYS`. The account page, the user's own and an approver's view of
@@ -720,8 +780,9 @@ The server sends no mail, so a notice reaches the user only on the site.
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
 4.6, asks for a notification to an address of the user.
 
-Without the settings of a GitHub App the two routes answer 404 and the pages
-show no section and no notice. An approver still sees a link and can remove it.
+Without the settings of a GitHub App the three routes answer 404 and the pages
+show no button, no section and no notice. An approver still sees a link and can
+remove it.
 
 ### Access control
 

@@ -447,6 +447,7 @@ github_link_schema = Validator(
         "link_id": Annotated[str, Regex(r"[0-9a-f]{32}")],
         "password_bind": Annotated[str, Regex(r"[0-9a-f]{64}")],
         "linked_at": datetime_utc,
+        "last_login_at?": datetime_utc,
     }
 )
 
