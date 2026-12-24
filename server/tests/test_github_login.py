@@ -577,10 +577,35 @@ class TestLink(GitHubTestCase):
             [record.getMessage() for record in log.records],
             [
                 f"GitHub authorization failed for user: {self.username}, "
-                "from testclient: access_denied"
+                "from: testclient, reason: access_denied"
             ],
         )
         self.assertIn("GitHub authorization was cancelled.", self.page())
+
+    def test_each_refusal_is_logged_with_its_address(self):
+        session = {
+            "user": self.username,
+            SESSION_STAMP_KEY: password_stamp(self.username, self.password),
+            AUTHENTICATED_AT_KEY: int(time.time()),
+        }
+        url = github_login.start_flow(session, APP, user=self.other)
+        test_support.set_session(self.client, session)
+        state = dict(parse_qsl(urlsplit(url).query))["state"]
+        with self.assertLogs("fishtest.views", "WARNING") as log:
+            self.callback(state="x", code="code-1")
+            self.callback(state=state, code="code-1")
+            self.authorize()
+            self.confirm(password="wrong-password")
+        failure = f"GitHub authorization failed for user: {self.username}, "
+        self.assertEqual(
+            [record.getMessage() for record in log.records],
+            [
+                f"{failure}from: testclient, reason: unknown-state",
+                f"{failure}from: testclient, reason: flow-of-another-user",
+                f"Password confirmation failed for user: {self.username}, "
+                "from: testclient",
+            ],
+        )
 
     def test_the_password_confirms(self):
         self.authorize()

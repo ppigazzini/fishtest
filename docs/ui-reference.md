@@ -681,7 +681,10 @@ factor, or when it happened.
    this site; otherwise to `/`.
 
 The server log names the user, the method (`password` or `github`) and the
-client address of each login.
+client address of each login. A refused login, a wrong password on a page that
+asks for it again, and an answer of GitHub without a valid flow each write a
+line with the reason and the address. An account past the failed logins allowed
+writes one when it gets there, and none for each further try.
 
 ### GitHub login
 

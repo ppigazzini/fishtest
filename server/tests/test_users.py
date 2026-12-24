@@ -737,6 +737,27 @@ class TestUsers(UiUserTestCase):
     def test_authenticate_blocked_user(self):
         self._check_auth_with_flag("blocked", "Your account is blocked.", "blocked")
 
+    def test_a_refused_login_is_logged_with_its_address(self):
+        users = self.rundb.userdb.users
+        self.addCleanup(
+            users.update_one,
+            {"username": self.username},
+            {"$set": {"pending": False, "blocked": False}},
+        )
+        for username, password, state, reason in (
+            ("MissingTestUser", "x", {}, "failed (unknown user)"),
+            (self.username, "x", {}, "failed (wrong password)"),
+            (self.username, self.password, {"pending": True}, "rejected (pending"),
+            (self.username, self.password, {"blocked": True}, "rejected (account"),
+        ):
+            with self.subTest(reason=reason), patch("builtins.print") as printed:
+                if state:
+                    users.update_one({"username": self.username}, {"$set": state})
+                self.rundb.userdb.authenticate(username, password, address="192.0.2.7")
+                line = printed.call_args.args[0]
+                self.assertIn(f"Login {reason}", line)
+                self.assertTrue(line.endswith(f"'{username}', from: 192.0.2.7"), line)
+
     def test_authenticate_pending_user(self):
         self._check_auth_with_flag(
             "pending", "Your account is pending approval.", "pending"

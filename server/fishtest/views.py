@@ -2049,6 +2049,11 @@ def _confirm_password(
         return False
     # Temporary comparison until passwords are hashed.
     if password != user_data["password"].strip():
+        logger.warning(
+            "Password confirmation failed for user: %s, from: %s",
+            username,
+            request.remote_addr,
+        )
         failed_logins.record(username, request.remote_addr)
         request.session.flash("Invalid password!", "error")
         return False
@@ -2152,16 +2157,13 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
         request.params.get("state", ""),
     )
     if flow is None or flow["user"] != userid:
+        reason = "unknown-state" if flow is None else "flow-of-another-user"
+        _log_github_failure(request, reason)
         return _github_refused(request, GITHUB_REQUEST_EXPIRED)
     try:
         account = github_login.authorized_account(app, flow, request.params)
     except github_login.GitHubLoginError as e:
-        logger.warning(
-            "GitHub authorization failed for user: %s, from %s: %s",
-            userid,
-            request.remote_addr,
-            e.reason,
-        )
+        _log_github_failure(request, e.reason)
         return _github_refused(request, str(e), next_page=flow["next"])
     if userid is None:
         return _github_log_in(request, app, account, next_page=flow["next"])
@@ -2170,6 +2172,15 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
         account,
     )
     return RedirectResponse(url="/login/github/link", status_code=303)
+
+
+def _log_github_failure(request: _ViewContext, reason: str) -> None:
+    logger.warning(
+        "GitHub authorization failed for user: %s, from: %s, reason: %s",
+        request.authenticated_userid,
+        request.remote_addr,
+        reason,
+    )
 
 
 def _github_refused(
@@ -2198,7 +2209,7 @@ def _github_log_in(
     next_page: str,
 ) -> RedirectResponse:
     """Log in the user the GitHub account is linked to."""
-    token = request.userdb.authenticate_github(account)
+    token = request.userdb.authenticate_github(account, request.remote_addr)
     if "error" in token:
         unlinked = token["error_code"] == "unlinked"
         if unlinked and next_page == _SIGNUP_PATH:
