@@ -629,6 +629,7 @@ validation fails.
 | `test_session_password.py` | A session starts at a login, and ends with its lifetime or a password change |
 | `test_confirmation.py` | The proof a user gives again before a change of the account |
 | `test_passkeys.py` | What makes a passkey and a proof of one, and what is refused |
+| `test_passkey_pages.py` | Passkeys on the pages and over HTTP |
 | `test_views_helpers.py` | Shared pagination, parameter, and merge helpers |
 | `test_views_machines.py` | Machines helper behavior plus `/tests/machines` HTTP contracts |
 | `test_views_run.py` | Run-form validation, SPSA parsing, permissions, and run action routes |

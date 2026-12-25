@@ -51,6 +51,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
 | `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link, and redirects |
 | `/login/confirm` | GET, POST | `confirm_identity` | `confirm.html.j2` | CSRF; takes the password, or redirects to GitHub |
+| `/login/passkey/options` | POST | `passkey_options` | -- | CSRF; JSON for `static/js/passkeys.js` |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account the user confirms |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
@@ -677,6 +678,7 @@ These changes on `/user` need a confirmation within `CONFIRMATION_SECONDS`
 - creating or revoking an API token
 - a new email address
 - linking or unlinking a GitHub account
+- adding or removing a passkey
 
 A login is a confirmation. Until there is one, the page shows the email read-only
 and a button in place of each form. `POST /login/confirm` then takes one proof:
@@ -873,12 +875,25 @@ server asks for and accepts:
 A passkey belongs to the user who added it, and its id to no second one. A user
 has at most `PASSKEYS_MAX` for a site (`constants.py`).
 
+On `/user`, after a [confirmation](#confirmation-of-a-change), a user adds a
+passkey under a name and removes one in a dialog. The page shows when each was
+added and last used, and marks one that its password manager copies between
+devices as "Synced". A browser without the functions of WebAuthn Level 3 shows no
+form to add one. An approver sees the passkeys of a user, and a block or an
+unblock removes them.
+
+The page asks for the options at the click: `POST /login/passkey/options` stores a
+challenge in the session and returns the options as JSON, or 403 without a login
+and a confirmation, and 404 on another host name than that of `FISHTEST_URL`. The
+form then posts the answer of the device.
+
 A passkey whose count of signatures does not grow can be a copy or a faulty
 device. The server accepts it and writes a line to the log.
 
 A passkey ends when the user removes it, when the password changes, on `/user` or
 by a write to the database, because whoever knew the old password could have
-added it, and when the user is removed.
+added it, when an approver blocks or unblocks the user, and when the user is
+removed.
 
 ### Access control
 

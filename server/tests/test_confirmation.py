@@ -44,8 +44,8 @@ class ConfirmationTestCase(GitHubTestCase):
             },
         )
 
-    def session(self):
-        payload = self.client.cookies[SESSION_COOKIE_NAME].split(".", 1)[0]
+    def session(self, client=None):
+        payload = (client or self.client).cookies[SESSION_COOKIE_NAME].split(".", 1)[0]
         return json.loads(base64.b64decode(payload))
 
     def begin(self):
@@ -68,6 +68,8 @@ class ConfirmationTestCase(GitHubTestCase):
         yield "email", "/user", {"user": self.username, "email": "new@example.com"}
         yield "link", "/user", {"github": "link"}
         yield "unlink", "/user", {"github": "unlink", "github_login": "octocat"}
+        yield "passkey", "/user", {"passkey": "add", "passkey_name": "Mine"}
+        yield "passkey removal", "/user", {"passkey": "remove", "passkey_id": "x"}
         yield "linked account", "/login/github/link", {"github_id": "2"}
 
     def pending_link(self):

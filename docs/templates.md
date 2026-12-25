@@ -162,8 +162,8 @@ Current examples:
 
 - `contributors.html.j2` -> `static/js/contributors.js`
 - `tests.html.j2` -> `static/js/tests_homepage.js`
-- `user.html.j2` -> `static/js/github_unlink.js`, and in profile mode
-  `static/js/user_profile.js`
+- `user.html.j2` -> `static/js/github_unlink.js`, `static/js/passkeys.js`, and in
+  profile mode `static/js/user_profile.js`
 
 `tests_homepage.js` owns the homepage Workers panel cookie state and triggers
 an immediate `machines:load` refresh whenever Bootstrap reports that the panel
@@ -946,6 +946,8 @@ Rendered structure:
 | `registration_time_label` | string |
 | `blocked` | bool |
 | `confirmed` | bool, whether the session may [change the account](ui-reference.md#confirmation-of-a-change) |
+| `passkeys` | list of dict, or `None` to show no section: `id`, `name`, `synced` (bool), `created`, `last_used`, a string or `None` before the first use |
+| `passkey_name_max_length` | int |
 | `new_api_token` | string, or `None` except in the response that created it |
 | `new_api_token_scope` | string, the scope of `new_api_token`, or `None` without one |
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |
