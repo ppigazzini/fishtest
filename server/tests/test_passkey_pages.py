@@ -199,6 +199,111 @@ class TestAccountPage(PasskeyPageTestCase):
         self.assertIn(passkeys.CHALLENGE_KEY, session)
 
 
+class TestConfirmation(PasskeyPageTestCase):
+    def setUp(self):
+        super().setUp()
+        self.passkey = self.add()
+        self.grow_old()
+
+    def answer(self, device=None, **cheat):
+        options = self.options("confirm")
+        return (device or self.device).get(options, SITE.origin, **cheat)
+
+    def prove(self, answer, client=None):
+        return self.post("/login/confirm", client, passkey_answer=answer)
+
+    def assert_refused(self, response):
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("The passkey was not accepted. Try again.", response.text)
+        self.assertNotIn(CONFIRMED_AT_KEY, self.session())
+
+    def test_confirm(self):
+        page = self.page()
+        self.assertIn('id="confirm_form" action="/login/confirm" method="GET"', page)
+        self.assertIn("Confirm that it is you to change the passkeys", page)
+        with mock.patch("builtins.print") as log:
+            response = self.prove(self.answer())
+        self.assertEqual(response.headers["location"], "/user")
+        self.assertIn("method: passkey (confirmation)", str(log.call_args_list))
+        self.assertIn('id="passkey_form"', self.page())
+
+    def test_the_options_name_the_passkeys_of_the_user_alone(self):
+        other = self.make_other()
+        self.assertEqual(self.post(OPTIONS, other, use="confirm").status_code, 403)
+        allowed = json.loads(self.options("confirm"))["allowCredentials"]
+        self.assertEqual([key["id"] for key in allowed], [self.passkey["_id"]])
+
+    def test_a_visitor_gets_no_options(self):
+        response = self.post(OPTIONS, self.new_client(), use="confirm")
+        self.assertEqual(response.status_code, 403)
+
+    def test_an_unknown_use_gets_no_options(self):
+        for use in ("", "x", "Login"):
+            with self.subTest(use=use):
+                self.assertEqual(self.post(OPTIONS, use=use).status_code, 403)
+
+    def test_the_passkey_of_another_user(self):
+        self.make_other()
+        device = Device()
+        made = device.create(
+            passkeys.options_to_add(session := {}, SITE, self.other, ()), SITE.origin
+        )
+        self.userdb.add_passkey(
+            self.other, "Theirs", passkeys.new_passkey(session, SITE, made)
+        )
+        [before] = self.held(self.other)
+        with self.assertLogs("fishtest.views", "WARNING") as log:
+            self.assert_refused(self.prove(self.answer(device)))
+        self.assertIn("reason: passkey-of-another-user", log.output[0])
+        self.assertEqual(self.held(self.other), [before])
+
+    def test_an_answer_that_proves_nothing(self):
+        for cheat in ({"verified": False}, {"signed_by": Device.new_key("ES256")}):
+            with self.subTest(cheat=cheat):
+                self.assert_refused(self.prove(self.answer(**cheat)))
+        # A login's challenge is no confirmation, and the reverse.
+        login = self.device.get(self.options("login"), SITE.origin)
+        self.assert_refused(self.prove(login))
+        answer = self.answer()
+        visitor = self.new_client()
+        test_support.set_session(
+            visitor,
+            {passkeys.CHALLENGE_KEY: self.session()[passkeys.CHALLENGE_KEY]},
+        )
+        response = self.post("/login", visitor, passkey_answer=answer)
+        self.assertIn("The passkey was not accepted.", response.text)
+
+    def test_an_answer_is_used_once(self):
+        answer = self.answer()
+        copy = self.session()
+        self.prove(answer)
+        test_support.set_session(self.client, copy)
+        self.assert_refused(self.prove(answer))
+
+    def test_the_other_proof_stays(self):
+        page = self.page("/login/confirm")
+        self.assertIn("Confirm with a passkey", page)
+        self.assertIn("Confirm with your password", page)
+        response = self.post("/login/confirm", password=self.password)
+        self.assertEqual(response.headers["location"], "/user")
+        self.link()
+        self.grow_old()
+        page = self.page("/login/confirm")
+        self.assertIn("Confirm with a passkey", page)
+        self.assertIn("Confirm with GitHub", page)
+        self.assertNotIn("Confirm with your password", page)
+        response = self.post("/login/confirm")
+        self.assertIn("github.com/login/oauth/authorize", response.headers["location"])
+
+    def test_a_site_without_passkeys(self):
+        answer = self.answer()
+        with mock.patch.object(passkeys, "public_url", return_value=None):
+            page = self.page("/login/confirm")
+            self.assertNotIn("Confirm with a passkey", page)
+            self.assertIn("Confirm with your password", page)
+            self.assertEqual(self.prove(answer).status_code, 404)
+
+
 class TestLogin(PasskeyPageTestCase):
     def setUp(self):
         super().setUp()

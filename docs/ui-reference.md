@@ -50,7 +50,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
 | `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
 | `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link, and redirects |
-| `/login/confirm` | GET, POST | `confirm_identity` | `confirm.html.j2` | CSRF; takes the password, or redirects to GitHub |
+| `/login/confirm` | GET, POST | `confirm_identity` | `confirm.html.j2` | CSRF; takes a passkey or the password, or redirects to GitHub |
 | `/login/passkey/options` | POST | `passkey_options` | -- | CSRF; JSON for `static/js/passkeys.js` |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account the user confirms |
 | `/logout` | POST | `logout` | -- | CSRF |
@@ -445,8 +445,9 @@ A passkey login lasts as long too. It stamps the session with the password and
 with an HMAC of the id of the passkey, and ends with the passkey.
 
 Every request with a logged-in session compares the stamps with the current
-password, link and passkeys in the database, so a change reaches every instance at once. A
-session that does not match, or is past its lifetime, counts as logged out:
+password, link and passkeys in the database, so a change reaches every instance
+at once. A session that does not match, or is past its lifetime, counts as logged
+out:
 
 - On page routes, `ClearInvalidSessionMiddleware` empties it, and the request
   continues as an anonymous request.
@@ -689,12 +690,16 @@ and a button in place of each form. `POST /login/confirm` then takes one proof:
 
 | User | Proof |
 |------|-------|
+| With a [passkey](#passkeys) | one of the user's passkeys, or the proof below |
 | With a linked GitHub account | a round trip to GitHub, which names the same account |
 | Any other | the password; a wrong one counts as a failed login |
 
+`GET /login/confirm` lists the proofs of a user with a passkey, the passkey first.
+
 GitHub answers without a question in a browser that is logged in there, so this
 proof stops whoever holds only the session of this site. A user whose GitHub
-account is lost logs out and logs in with the password, and can then unlink it.
+account is lost confirms with a passkey, or logs out and logs in with the
+password, and can then unlink it.
 
 A change does not renew the confirmation. The tests repository needs none, since
 a test names its own repository. The form of a new password asks for the old one
@@ -894,9 +899,10 @@ the limit of failed passwords does not count it.
 
 A page asks for the options at the click: `POST /login/passkey/options` stores a
 challenge in the session and returns the options as JSON. Those of a login are the
-same for every visitor. Those to add a passkey need a login and a confirmation, or
-the answer is 403. On another host name than that of `FISHTEST_URL` it is 404. The
-form then posts the answer of the device.
+same for every visitor. Those of a confirmation name the passkeys of the user, and
+those to add one need a confirmed session, or the answer is 403. On another host
+name than that of `FISHTEST_URL` it is 404. The form then posts the answer of the
+device.
 
 The server log has a line for each login with a passkey, and for each refusal with
 its reason. It holds no challenge and no answer.

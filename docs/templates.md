@@ -162,7 +162,7 @@ Current examples:
 
 - `contributors.html.j2` -> `static/js/contributors.js`
 - `tests.html.j2` -> `static/js/tests_homepage.js`
-- `login.html.j2` -> `static/js/passkeys.js`
+- `confirm.html.j2` and `login.html.j2` -> `static/js/passkeys.js`
 - `user.html.j2` -> `static/js/github_unlink.js`, `static/js/passkeys.js`, and in
   profile mode `static/js/user_profile.js`
 
@@ -416,7 +416,9 @@ Included as a partial within run display templates.
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `with_github` | bool | Whether GitHub is the proof, and not the password |
+| `with_passkey` | bool | Whether a passkey of the user is a proof |
+| `with_github` | bool | Whether GitHub is a proof |
+| `with_password` | bool | Whether the password is a proof |
 
 ### `github_link.html.j2`
 

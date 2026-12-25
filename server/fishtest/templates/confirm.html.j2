@@ -8,11 +8,20 @@
     <h2>Confirm that it is you</h2>
   </header>
 
+  {% if with_passkey %}
+    <form id="passkey_confirm_form" action="/login/confirm" method="POST" data-passkey="confirm" class="mb-3 d-none">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="passkey_answer">
+      <button type="submit" class="btn btn-primary w-100">Confirm with a passkey</button>
+    </form>
+  {% endif %}
+
+  {% set button = "btn btn-secondary w-100" if with_passkey else "btn btn-primary w-100" %}
   <form id="confirm_form" action="/login/confirm" method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if with_github %}
-      <button type="submit" class="btn btn-primary w-100">Confirm with GitHub</button>
-    {% else %}
+      <button type="submit" class="{{ button }}">Confirm with GitHub</button>
+    {% elif with_password %}
       <div class="input-group mb-3">
         <div class="form-floating">
           <input
@@ -31,10 +40,11 @@
           <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
         </button>
       </div>
-      <button type="submit" class="btn btn-primary w-100">Confirm</button>
+      <button type="submit" class="{{ button }}">Confirm with your password</button>
     {% endif %}
   </form>
 </div>
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>
+<script src="{{ static_url('fishtest:static/js/passkeys.js') }}"></script>
 {% endblock %}
