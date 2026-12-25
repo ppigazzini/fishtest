@@ -811,10 +811,12 @@ addresses do not prove one owner.
 
 A link ends when:
 
-- the user unlinks it;
+- the user unlinks it, in a dialog that names the effects and asks to type the
+  login of the GitHub account, which the server checks;
 - the password changes, on `/user` or by a write to the database, because
   whoever knew the old password could have made the link;
-- an approver removes it on the user's page, or blocks or unblocks the user;
+- an approver removes it on the user's page, in the same dialog, or blocks or
+  unblocks the user;
 - the user is removed.
 
 Of a user without a password only the last one ends it, or a password written to
