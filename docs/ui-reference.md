@@ -721,10 +721,11 @@ GitHub account is [linked](#github-account) to, and creates no user.
    browser goes to the `next` path. The Remember me choice of the login page
    decides how long the login lasts and whether the cookie outlives the browser.
 
-A GitHub account linked to no user returns to the login page, whose password
-login then opens `/user`, where the account can be linked. Failed passwords
-count against no GitHub login. Every answer of the callback is a redirect to an
-address without the code of GitHub.
+A GitHub account linked to no user goes to the
+[registration](#registration-with-github), which leads a user who has an account
+to the password login and then to `/user`, where the account can be linked.
+Failed passwords count against no GitHub login. Every answer of the callback is
+a redirect to an address without the code of GitHub.
 
 `/login`, `/signup`, `/user` and `/login/github/link` send
 `Cross-Origin-Opener-Policy: same-origin`. A site that opened one of them in a
@@ -742,7 +743,8 @@ leaves the link. Unlinking the account ends its sessions.
 GitHub login whose `next` path is `/signup`, so a visitor whose GitHub account
 is linked is logged in.
 
-Another GitHub account returns to the form and waits for
+Another GitHub account, from this button or from "Login with GitHub", leads to
+the form and waits for
 `GITHUB_PENDING_LINK_MINUTES`. The form names it, fills in the username when the
 GitHub login is a valid one, and asks for no password. The visitor types an email
 address and passes the captcha. The new user has the link from the start and no

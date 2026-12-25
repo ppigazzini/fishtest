@@ -1062,9 +1062,11 @@ class TestLogin(GitHubTestCase):
         # One that shows the email of the user, as an attacker can arrange.
         email = self.userdb.get_user(self.username)["email"]
         self.github.account = {"id": 2, "login": "hubot", "email": email}
-        self.assertEqual(self.log_in(next="/upload"), "/login?next=%2Fuser")
-        page = self.page("/login", self.visitor)
-        self.assertIn("No user is linked to the GitHub account hubot.", page)
+        self.assertEqual(self.log_in(next="/upload"), "/signup")
+        page = self.page("/signup", self.visitor)
+        self.assertIn("<strong>hubot</strong> (id 2)", page)
+        self.assertNotIn('type="password"', page)
+        self.assertIn('href="/login?next=%2Fuser"', page)
         self.assertEqual(self.access(), (False, False))
 
     def test_a_cancelled_login_keeps_the_page_asked_for(self):
@@ -1102,7 +1104,7 @@ class TestLogin(GitHubTestCase):
         user = self.userdb.users.find_one({"username": self.username})
         self.userdb.users.delete_one({"_id": user["_id"]})
         self.addCleanup(self.userdb.users.insert_one, user)
-        self.assertEqual(self.log_in(), "/login?next=%2Fuser")
+        self.assertEqual(self.log_in(), "/signup")
         # The GitHub account is free for the next user.
         self.assertEqual(self.userdb.github_links.count_documents({}), 0)
 
@@ -1116,7 +1118,7 @@ class TestLogin(GitHubTestCase):
         self.log_in()
         self.set_user(password=self.new_password)
         self.assert_ended()
-        self.assertEqual(self.log_in(), "/login?next=%2Fuser")
+        self.assertEqual(self.log_in(), "/signup")
         self.assertIsNone(self.stored())
         self.assertEqual(self.kinds(), ["password_changed", "linked"])
 

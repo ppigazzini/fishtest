@@ -16,7 +16,11 @@
       <p class="mb-0">To avoid spam, a person will manually approve your account.</p>
       <p class="mb-0">This is usually quick but <strong>sometimes takes a few hours</strong>.</p>
       <hr />
-      <p class="mb-0">Already have an account? <strong><a href="/login" class="alert-link">Log in</a></strong></p>
+      {% if github_pending %}
+        <p class="mb-0">Already have an account? <strong><a href="/login?next=%2Fuser" class="alert-link">Log in</a></strong> and link GitHub on your page.</p>
+      {% else %}
+        <p class="mb-0">Already have an account? <strong><a href="/login" class="alert-link">Log in</a></strong></p>
+      {% endif %}
     </div>
   </header>
 
