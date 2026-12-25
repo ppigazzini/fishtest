@@ -2125,6 +2125,7 @@ def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse
     """Ask a user to prove who they are again.
 
     A passkey comes first. The other proof is GitHub if linked, or the password.
+    The page then leads back to the one of the change.
     """
     _append_no_store_headers(request)
     _append_opener_policy_header(request)
@@ -2134,19 +2135,22 @@ def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse
     link = request.userdb.github_link(userid) if github_login.github_app() else None
     user_data = request.userdb.read_user(userid)
     with_password = link is None and "password" in user_data
+    next_page = _local_redirect_path(request.params.get("next")) or "/user"
     if request.method == "POST":
         password = _form_string_value(request.POST, "password").strip()
         if _form_string_value(request.POST, "passkey_answer"):
             if _confirm_passkey(request, userid):
-                return _confirmed(request, userid, "passkey")
+                return _confirmed(request, userid, "passkey", next_page)
         elif link:
-            return _start_github(request, userid, linked_login=link["login"])
+            return _start_github(
+                request, userid, linked_login=link["login"], next_page=next_page
+            )
         elif (
             with_password
             and password
             and _confirm_password(request, user_data, password)
         ):
-            return _confirmed(request, userid, "password")
+            return _confirmed(request, userid, "password", next_page)
     return {
         "with_passkey": bool(_passkey_rows(request, userid)),
         "with_github": link is not None,
@@ -2154,10 +2158,23 @@ def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse
     }
 
 
-def _confirmed(request: _ViewContext, userid: str, method: str) -> RedirectResponse:
+def _confirmed(
+    request: _ViewContext,
+    userid: str,
+    method: str,
+    next_page: str,
+) -> RedirectResponse:
     request.session.data[CONFIRMED_AT_KEY] = int(time.time())
     request.userdb.log_login(userid, f"{method} (confirmation)", request.remote_addr)
-    return _to_profile(request)
+    return RedirectResponse(url=next_page, status_code=303)
+
+
+def _to_confirm(next_page: str) -> RedirectResponse:
+    """Send a user to prove who they are, and then to the page of the change."""
+    return RedirectResponse(
+        url=f"/login/confirm?{urlencode({'next': next_page})}",
+        status_code=303,
+    )
 
 
 def _confirm_password(
@@ -2269,6 +2286,7 @@ def _start_github(
     userid: str,
     *,
     linked_login: str | None = None,
+    next_page: str = "/user",
 ) -> RedirectResponse:
     """Send a user to GitHub, to choose an account to link or to confirm a change."""
     app = _github_app()
@@ -2279,6 +2297,7 @@ def _start_github(
         request.session.data,
         app,
         user=userid,
+        next_page=next_page,
         linked_login=linked_login,
     )
     return RedirectResponse(url=url, status_code=303)
@@ -2305,7 +2324,7 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
     if userid is None:
         return _github_log_in(request, app, account, next_page=flow["next"])
     if flow["confirm"]:
-        return _confirm_github(request, userid, account)
+        return _confirm_github(request, userid, account, next_page=flow["next"])
     request.session.data[_GITHUB_PENDING_KEY] = request.userdb.propose_github_link(
         userid,
         account,
@@ -2317,6 +2336,8 @@ def _confirm_github(
     request: _ViewContext,
     userid: str,
     account: github_login.GitHubAccount,
+    *,
+    next_page: str,
 ) -> RedirectResponse:
     """Take the linked account, and no other, as the proof of a user."""
     link = request.userdb.github_link(userid)
@@ -2326,7 +2347,7 @@ def _confirm_github(
             request,
             f'GitHub named "{account.login}", which is not linked to your account.',
         )
-    return _confirmed(request, userid, "github")
+    return _confirmed(request, userid, "github", next_page)
 
 
 def _log_github_failure(request: _ViewContext, reason: str) -> None:
@@ -2649,6 +2670,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     confirmed = session_is_confirmed(request.session.data)
     if profile and not confirmed and _changes_access(request.POST, user_data):
         return _to_profile(request, _CONFIRM_FIRST)
+    if not profile and not confirmed and request.method == "POST":
+        return _to_confirm(request.path)
     if "github" in request.POST:
         return _apply_github_form(request, user_data, userid)
     if profile and "passkey" in request.POST:
@@ -3702,6 +3725,9 @@ def tests_approve(request: _ViewContext) -> RedirectResponse:
         return RedirectResponse(url="/login", status_code=302)
     username = request.authenticated_userid
     run_id = request.POST["run-id"]
+    # An approval runs the code of the test on the machines of the volunteers.
+    if not session_is_confirmed(request.session.data):
+        return _to_confirm(f"/tests/view/{quote(run_id)}")
     run, message = request.rundb.approve_run(run_id, username)
     if run is None:
         request.session.flash(message, "error")

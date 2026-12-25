@@ -687,6 +687,11 @@ These changes on `/user` need a confirmation within `CONFIRMATION_SECONDS`
 - adding or removing a passkey
 - creating a recovery code
 
+An approver needs one too, to approve a run, which puts its code on the machines of
+the volunteers, and for each change of another user's account. These lead to
+`/login/confirm?next=PATH`, and from there back to the page of the run or the user,
+where the approver makes the change.
+
 A login is a confirmation. Until there is one, the page shows the email read-only
 and a button in place of each form. `POST /login/confirm` then takes one proof:
 

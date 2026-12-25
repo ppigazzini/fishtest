@@ -109,9 +109,9 @@ def start_flow(
 ) -> str:
     """Remember a flow in the session and return GitHub's URL for it.
 
-    The flow links an account to `user`, or logs a visitor in when `user` is None
-    and then leads to `next_page`. With `linked_login` it asks `user` to confirm
-    a change with the account of that login, which is linked.
+    The flow links an account to `user`, or logs a visitor in when `user` is None.
+    With `linked_login` it asks `user` to confirm a change with the account of that
+    login, which is linked. A login and a confirmation lead to `next_page`.
     """
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     fits = len(json.dumps(next_page)) <= NEXT_PAGE_MAX_BYTES

@@ -4,7 +4,7 @@ import json
 import re
 import time
 from unittest import mock
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 import test_support
 from test_github_login import GitHubTestCase
@@ -22,6 +22,10 @@ from fishtest.http.settings import CONFIRMATION_SECONDS, FAILED_LOGIN_BURST
 
 TOKEN = {"api_token": "create", "api_token_scope": "read", "api_token_lifetime": "30"}
 CONFIRM_FIRST = "Confirm that it is you, then make the change again."
+
+
+def confirm_url(page):
+    return f"/login/confirm?{urlencode({'next': page})}"
 
 
 class ConfirmationTestCase(GitHubTestCase):
@@ -288,3 +292,99 @@ class TestGitHub(ConfirmationTestCase):
         test_support.authenticate_client(self.client, username=self.username)
         self.post("/user", github="unlink", github_login="octocat")
         self.assertIsNone(self.stored())
+
+
+class TestApprover(ConfirmationTestCase):
+    """An approver acts on the run or the account of another user."""
+
+    run_page = "/tests/view/0123456789abcdef01234567"
+
+    def setUp(self):
+        super().setUp()
+        self.approver = self.make_other(approver=True)
+        self.old_session()
+        approve = mock.patch.object(
+            self.rundb, "approve_run", return_value=(None, "Run seen")
+        )
+        self.approve_run = approve.start()
+        self.addCleanup(approve.stop)
+
+    def old_session(self):
+        login_time = int(time.time()) - CONFIRMATION_SECONDS
+        session = self.session(self.approver)
+        test_support.set_session(
+            self.approver, {**session, AUTHENTICATED_AT_KEY: login_time}
+        )
+
+    def approve(self):
+        run_id = self.run_page.rpartition("/")[2]
+        return self.post("/tests/approve", self.approver, **{"run-id": run_id})
+
+    def assert_asks(self, response, page):
+        self.assertEqual(response.status_code, 303)
+        url = urlsplit(response.headers["location"])
+        self.assertEqual(url.path, "/login/confirm")
+        self.assertEqual(parse_qs(url.query), {"next": [page]})
+        # The forms have no address of their own, so they post to this one.
+        text = self.page(response.headers["location"], self.approver)
+        self.assertIn('<form id="confirm_form" method="POST">', text)
+
+    def test_an_approval_needs_a_confirmation(self):
+        self.assert_asks(self.approve(), self.run_page)
+        self.approve_run.assert_not_called()
+        password = test_support.ensure_active_user(self.userdb, self.other)
+        response = self.post(
+            confirm_url(self.run_page), self.approver, password=password
+        )
+        self.assertEqual(response.headers["location"], self.run_page)
+        self.approve()
+        self.approve_run.assert_called_once()
+
+    def test_the_run_id_stays_in_the_path(self):
+        for run_id in ("x?y=1#z", "//evil.example", "a b"):
+            with self.subTest(run_id=run_id):
+                response = self.post(
+                    "/tests/approve", self.approver, **{"run-id": run_id}
+                )
+                url = urlsplit(response.headers["location"])
+                [page] = parse_qs(url.query)["next"]
+                self.assertEqual(urlsplit(page).netloc, "")
+                self.assertEqual(urlsplit(page).query, "")
+
+    def test_a_user_who_is_no_approver(self):
+        self.grow_old()
+        response = self.post("/tests/approve", **{"run-id": "x"})
+        self.assertEqual(response.headers["location"], "/login")
+        self.approve_run.assert_not_called()
+
+    def test_a_change_of_another_account_needs_one(self):
+        self.link()
+        url = f"/user/{self.username}"
+        before = self.userdb.users.find_one({"username": self.username})
+        for form in (
+            {"user": self.username, "blocked": "1"},
+            {"user": self.username, "pending": "0"},
+            {"github": "remove", "github_login": "octocat"},
+            {"api_token": "revoke"},
+        ):
+            with self.subTest(form=form):
+                self.assert_asks(self.post(url, self.approver, **form), url)
+        after = self.userdb.users.find_one({"username": self.username})
+        self.assertEqual(after, before)
+        self.assertIsNotNone(self.stored())
+        # To look needs none.
+        self.assertIn(self.username, self.page(url, self.approver))
+
+    def test_github_leads_back_too(self):
+        self.link()
+        self.grow_old()
+        response = self.post(confirm_url(self.run_page))
+        [state] = parse_qs(urlsplit(response.headers["location"]).query)["state"]
+        self.assertEqual(self.callback(state=state, code="code-1"), self.run_page)
+
+    def test_it_leads_to_no_other_site(self):
+        for page in ("//evil.example", "https://evil.example", "/\\evil.example", ""):
+            with self.subTest(page=page):
+                self.grow_old()
+                response = self.post(confirm_url(page), password=self.password)
+                self.assertEqual(response.headers["location"], "/user")
