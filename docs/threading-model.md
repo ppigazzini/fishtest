@@ -311,5 +311,5 @@ with a message to try again, and holds no token while GitHub is slow.
 Each read of the socket times out after 3 seconds, and both calls together have
 `GITHUB_LOGIN_DEADLINE_S` (10) seconds, checked after each read of a body, so
 one that trickles in ends too. Name resolution has no timeout and headers can
-trickle in past the deadline; there the cap is the bound. An answer longer than 64 KiB is refused, a redirect is not followed, and
-nothing is retried.
+trickle in past the deadline; there the cap is the bound. An answer longer than
+64 KiB is refused, a redirect is not followed, and nothing is retried.

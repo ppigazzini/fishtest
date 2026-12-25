@@ -168,7 +168,7 @@ Developer settings, with:
 |---------|-------|
 | Homepage URL | the site's `FISHTEST_URL` |
 | Callback URL | `FISHTEST_URL` and `/login/github/callback`; one URL, without wildcard matching |
-| Expire user authorization tokens | on |
+| Expire user authorization tokens | on, the only choice for an app registered from 5 January 2027 |
 | Request user authorization (OAuth) during installation | off |
 | Enable Device Flow | off |
 | Webhook, Active | off |
