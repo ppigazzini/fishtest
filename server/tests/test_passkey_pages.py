@@ -5,7 +5,7 @@ from unittest import mock
 
 import test_support
 from passkey_device import Device
-from test_confirmation import CONFIRM_FIRST, ConfirmationTestCase
+from test_confirmation import CONFIRM_FIRST, ConfirmationTestCase, confirm_url
 
 from fishtest import passkeys
 from fishtest.http.cookie_session import (
@@ -14,6 +14,7 @@ from fishtest.http.cookie_session import (
     GITHUB_STAMP_KEY,
     PASSKEY_STAMP_KEY,
     SESSION_STAMP_KEY,
+    STRONG_PROOF_AT_KEY,
     password_stamp,
 )
 from fishtest.http.settings import (
@@ -42,6 +43,14 @@ class PasskeyPageTestCase(ConfirmationTestCase):
 
     def held(self, username=None):
         return self.userdb.get_passkeys(username or self.username, SITE)
+
+    def make_other(self, *, approver=False):
+        """Log another user in, an approver with the proof an approver gives."""
+        client = super().make_other(approver=approver)
+        if approver:
+            proof = {STRONG_PROOF_AT_KEY: int(time.time())}
+            test_support.set_session(client, {**self.session(client), **proof})
+        return client
 
     def options(self, use="add", client=None):
         response = self.post(OPTIONS, client, use=use)
@@ -411,6 +420,193 @@ class TestConfirmation(PasskeyPageTestCase):
             self.assertNotIn("Confirm with a passkey", page)
             self.assertIn("Confirm with your password", page)
             self.assertEqual(self.prove(answer).status_code, 404)
+
+
+class TestApprover(PasskeyPageTestCase):
+    """Only a passkey proves who an approver is."""
+
+    run_id = "0123456789abcdef01234567"
+    run_page = f"/tests/view/{run_id}"
+
+    def setUp(self):
+        super().setUp()
+        self.userdb.users.update_one(
+            {"username": self.username}, {"$set": {"groups": ["group:approvers"]}}
+        )
+        self.userdb.clear_cache()
+        approve = mock.patch.object(
+            self.rundb, "approve_run", return_value=(None, "Run seen")
+        )
+        self.approve_run = approve.start()
+        self.addCleanup(approve.stop)
+
+    def approve(self, client=None, **more):
+        return self.post(
+            "/tests/approve", client, **{"run-id": self.run_id}, **more
+        ).headers["location"]
+
+    def assert_approves(self, client=None):
+        self.approve_run.reset_mock()
+        self.approve(client)
+        self.approve_run.assert_called_once()
+
+    def assert_asks(self, client=None):
+        self.assertEqual(self.approve(client), confirm_url(self.run_page))
+        self.approve_run.assert_not_called()
+
+    def prove(self, page="/user"):
+        answer = self.device.get(self.options("confirm"), SITE.origin)
+        return self.post(confirm_url(page), passkey_answer=answer)
+
+    def test_the_first_passkey_comes_first(self):
+        # The login is minutes old, and by password.
+        self.assertEqual(self.approve(), "/user")
+        self.assertIn("Approvers confirm with a passkey. Add one", self.page())
+        self.approve_run.assert_not_called()
+        self.add()
+        self.assert_asks()
+        self.assertEqual(self.prove(self.run_page).headers["location"], self.run_page)
+        self.assert_approves()
+
+    def test_no_other_proof_is_offered_or_taken(self):
+        self.link()
+        self.add()
+        for linked in (True, False):
+            with self.subTest(linked=linked):
+                if not linked:
+                    self.userdb.github_links.delete_many({})
+                text = self.page(confirm_url(self.run_page))
+                self.assertIn('id="passkey_confirm_form"', text)
+                self.assertNotIn('name="password"', text)
+                self.assertNotIn("Confirm with GitHub", text)
+                response = self.post(confirm_url(self.run_page), password=self.password)
+                self.assertEqual(response.status_code, 200)
+                self.assert_asks()
+
+    def test_a_confirmation_of_another_kind_is_none(self):
+        self.add()
+        now = int(time.time())
+        self.grow_old(**{AUTHENTICATED_AT_KEY: now, CONFIRMED_AT_KEY: now})
+        self.assert_asks()
+
+    def test_a_password_that_confirms_is_no_proof_of_an_approver(self):
+        self.grow_old()
+        self.post(confirm_url("/user"), password=self.password)
+        self.assertIn('id="passkey_form"', self.page())
+        self.assertEqual(self.approve(), "/user")
+        self.add()
+        self.assert_asks()
+
+    def test_the_proof_lasts_as_long_as_the_others(self):
+        self.add()
+        now = int(time.time())
+        self.grow_old(**{STRONG_PROOF_AT_KEY: now - CONFIRMATION_SECONDS + 60})
+        self.assert_approves()
+        self.approve_run.reset_mock()
+        self.grow_old(**{STRONG_PROOF_AT_KEY: now - CONFIRMATION_SECONDS})
+        self.assert_asks()
+
+    def test_a_login_with_a_passkey_is_a_proof(self):
+        self.add()
+        visitor = self.new_client()
+        answer = self.device.get(self.options("login", visitor), SITE.origin)
+        self.post("/login", visitor, passkey_answer=answer)
+        self.assert_approves(visitor)
+
+    def test_the_password_is_no_way_around_the_passkey(self):
+        """Whoever has the password alone gains no passkey, token or code."""
+        self.link()
+        passkey = self.add()
+        before = self.state()
+        changes = [
+            *self.changes(),
+            (
+                "password",
+                "/user",
+                {
+                    "user": self.username,
+                    "old_password": self.password,
+                    "password": "Another-pass-2x",
+                    "password2": "Another-pass-2x",
+                },
+            ),
+        ]
+        for name, url, form in changes:
+            with self.subTest(change=name):
+                now = int(time.time())
+                pending = self.pending_link() if "github_id" in form else {}
+                self.grow_old(**{AUTHENTICATED_AT_KEY: now, **pending})
+                self.assertEqual(self.post(url, **form).headers["location"], "/user")
+                self.assertIn(CONFIRM_FIRST, self.page())
+        self.assertEqual(self.post(OPTIONS, use="add").status_code, 403)
+        self.assertEqual(self.state(), before)
+        self.assertEqual([key["_id"] for key in self.held()], [passkey["_id"]])
+        self.assertIsNone(self.userdb.recovery_code(self.username))
+
+    def test_a_change_of_another_account(self):
+        other = self.make_other()
+        self.add()
+        url = f"/user/{self.other}"
+        form = {"user": self.other, "blocked": "1"}
+
+        def blocked():
+            return self.userdb.users.find_one({"username": self.other})["blocked"]
+
+        self.assertEqual(self.post(url, **form).headers["location"], confirm_url(url))
+        self.assertFalse(blocked())
+        self.prove(url)
+        self.post(url, **form)
+        self.assertTrue(blocked())
+        self.assertNotEqual(other.get("/user").status_code, 200)
+
+    def test_the_header_of_a_request_does_not_turn_it_off(self):
+        self.add()
+        csrf_token = test_support.extract_csrf_token(self.page())
+        headers = {"host": "other.example"}
+        response = self.client.post(
+            "/tests/approve",
+            data={"run-id": self.run_id, "csrf_token": csrf_token},
+            headers=headers,
+            follow_redirects=False,
+        )
+        self.approve_run.assert_not_called()
+        self.assertEqual(response.headers["location"], confirm_url(self.run_page))
+        response = self.client.get(
+            confirm_url(self.run_page), headers=headers, follow_redirects=False
+        )
+        self.assertEqual(response.headers["location"], f"{SITE.origin}/user")
+
+    def test_the_setting(self):
+        for value, needed in (("", True), ("1", True), ("no", True), ("0", False)):
+            environment = {"FISHTEST_APPROVER_PASSKEY": value}
+            with (
+                self.subTest(value=value),
+                mock.patch.dict("os.environ", environment),
+            ):
+                self.approve_run.reset_mock()
+                self.approve()
+                self.assertEqual(self.approve_run.called, not needed)
+
+    def test_off_an_approver_confirms_as_any_user(self):
+        self.add()
+        self.grow_old()
+        with mock.patch.dict("os.environ", {"FISHTEST_APPROVER_PASSKEY": "0"}):
+            self.assert_asks()
+            self.assertIn('name="password"', self.page(confirm_url(self.run_page)))
+            self.post(confirm_url(self.run_page), password=self.password)
+            self.assert_approves()
+
+    def test_a_site_without_passkeys_does_not_ask_for_one(self):
+        with mock.patch.object(passkeys, "public_url", return_value=None):
+            self.assert_approves()
+
+    def test_a_user_who_is_no_approver_confirms_as_before(self):
+        self.add()
+        self.userdb.users.update_one(
+            {"username": self.username}, {"$set": {"groups": []}}
+        )
+        self.userdb.clear_cache()
+        self.assertIn('id="passkey_form"', self.page())
 
 
 class TestLogin(PasskeyPageTestCase):

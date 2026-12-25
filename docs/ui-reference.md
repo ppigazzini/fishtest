@@ -401,6 +401,7 @@ Cookie ownership is split intentionally:
 | `password_stamp` | string | Stamp of the password the user logged in with |
 | `authenticated_at` | int | Epoch time of the login |
 | `confirmed_at` | int | Epoch time of the last [confirmation](#confirmation-of-a-change) |
+| `strong_proof_at` | int | Epoch time of the last proof by a passkey or a recovery code |
 | `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
 | `passkey_stamp` | string | Stamp of the passkey of a passkey login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
@@ -713,6 +714,23 @@ a test names its own repository. The form of a new password asks for the old one
 in its place, and a user with a linked GitHub account unlinks it first. The
 change of the password ends the tokens, the link, the passkeys, the recovery code
 and every other session.
+
+#### Approvers
+
+On a site with [passkeys](#passkeys) an approver's proof is a passkey: a login or a
+confirmation with one, or a login with the [recovery code](#recovery-code), which
+replaces a lost one. A password and GitHub are none. This holds for the approval of a
+run, for a change of another user's account, and for the changes of the approver's own
+account once it has a passkey, a new password included. An approver without one is
+sent to `/user` to add it, with the proof any user gives.
+
+`FISHTEST_APPROVER_PASSKEY=0` turns the rule off: an approver then confirms as any
+user. An approver who lost the passkeys and the code needs a write to the database,
+which removes the passkeys:
+
+```js
+db.passkeys.deleteMany({ user_id: db.users.findOne({ username: "NAME" })._id })
+```
 
 ### Login flow
 

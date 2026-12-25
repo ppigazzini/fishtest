@@ -151,6 +151,15 @@ def public_url() -> str | None:
     return os.environ.get("FISHTEST_URL", "").strip().rstrip("/") or None
 
 
+def approvers_need_a_passkey() -> bool:
+    """Return whether only a passkey confirms what an approver does.
+
+    `FISHTEST_APPROVER_PASSKEY`, which `0` turns off.
+    Details: docs/ui-reference.md (section: "Confirmation of a change").
+    """
+    return env_int("FISHTEST_APPROVER_PASSKEY", default=1) != 0
+
+
 def default_static_dir() -> Path:
     """Return the default static directory path for `/static` mounting."""
     env_value = os.environ.get("FISHTEST_STATIC_DIR", "").strip()

@@ -36,6 +36,8 @@ HOST_ONLY_SESSION_COOKIE_NAME: Final[str] = f"__Host-{SESSION_COOKIE_NAME}"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
 AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
 CONFIRMED_AT_KEY: Final[str] = "confirmed_at"
+# The time of the last proof by a passkey, or by the code that replaces a lost one.
+STRONG_PROOF_AT_KEY: Final[str] = "strong_proof_at"
 GITHUB_STAMP_KEY: Final[str] = "github_stamp"
 PASSKEY_STAMP_KEY: Final[str] = "passkey_stamp"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
@@ -182,16 +184,21 @@ def session_seconds_left(session_data: Mapping[str, object]) -> int:
     return max(0, login_time + lifetime - int(time.time()))
 
 
-def session_is_confirmed(session_data: Mapping[str, object]) -> bool:
+def session_is_confirmed(
+    session_data: Mapping[str, object],
+    *,
+    strong: bool = False,
+) -> bool:
     """Return whether the user logged in, or proved it is them again, lately.
 
     A session lasts for months, so holding one is no proof of its owner. No use
-    renews the time: a copy of the cookie would keep itself confirmed.
+    renews the time: a copy of the cookie would keep itself confirmed. With
+    `strong`, a password and a GitHub account are no proof.
     """
-    proved_at = max(
-        _epoch_time(session_data, AUTHENTICATED_AT_KEY),
-        _epoch_time(session_data, CONFIRMED_AT_KEY),
+    keys = (
+        (STRONG_PROOF_AT_KEY,) if strong else (AUTHENTICATED_AT_KEY, CONFIRMED_AT_KEY)
     )
+    proved_at = max(_epoch_time(session_data, key) for key in keys)
     return time.time() < proved_at + CONFIRMATION_SECONDS
 
 
@@ -304,6 +311,7 @@ __all__ = [
     "HOST_ONLY_SESSION_COOKIE_NAME",
     "INSECURE_DEV_ENV",
     "PASSKEY_STAMP_KEY",
+    "STRONG_PROOF_AT_KEY",
     "SESSION_COOKIE_NAME",
     "SESSION_STAMP_KEY",
     "CookieSession",
