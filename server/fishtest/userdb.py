@@ -15,7 +15,12 @@ from pymongo.errors import DuplicateKeyError
 from valgebra import ValidationError
 
 import fishtest.github_api as gh
-from fishtest.constants import API_TOKEN_SCOPES
+from fishtest import passkeys
+from fishtest.constants import (
+    API_TOKEN_SCOPES,
+    PASSKEY_CHALLENGES_KEPT,
+    PASSKEYS_MAX,
+)
 from fishtest.github_login import github_app
 from fishtest.http.cookie_session import (
     GITHUB_STAMP_KEY,
@@ -33,6 +38,7 @@ from fishtest.schemas import (
     api_token_schema,
     github_link_schema,
     github_pending_link_schema,
+    passkey_schema,
     user_schema,
 )
 from fishtest.schemas import tests_repo as tests_repo_schema
@@ -200,11 +206,17 @@ def _account_state_error(user, address):
     return None
 
 
-def _password_bind(link_id, username, password):
-    # Keyed with the random id of the link and not with a secret of the site, whose
-    # rotation would end every link.
+def _password_bind(key, username, password):
+    # Keyed with the random id of the link or passkey and not with a secret of the
+    # site, whose rotation would end every one.
     message = f"{username}\0{password}".encode()
-    return hmac.new(bytes.fromhex(link_id), message, hashlib.sha256).hexdigest()
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def _passkey_bind(passkey_id, user):
+    return _password_bind(
+        passkey_id.encode(), user["username"], user.get("password", "")
+    )
 
 
 class ApiTokenGrant(NamedTuple):
@@ -222,6 +234,7 @@ class UserDb:
         self.api_tokens = self.db["api_tokens"]
         self.github_links = self.db["github_links"]
         self.github_pending_links = self.db["github_pending_links"]
+        self.passkeys = self.db["passkeys"]
         self.top_month = self.db["top_month"]
 
     def clear_cache(self):
@@ -561,7 +574,7 @@ class UserDb:
             "login": pending["login"],
             "user_id": user["_id"],
             "link_id": link_id,
-            "password_bind": _password_bind(link_id, username, password),
+            "password_bind": _password_bind(bytes.fromhex(link_id), username, password),
             "linked_at": datetime.now(UTC),
         }
         github_link_schema.validate(link)
@@ -612,7 +625,9 @@ class UserDb:
         if link is None:
             return None
         username = user["username"]
-        bind = _password_bind(link["link_id"], username, user.get("password", ""))
+        bind = _password_bind(
+            bytes.fromhex(link["link_id"]), username, user.get("password", "")
+        )
         if not hmac.compare_digest(link["password_bind"], bind):
             self.remove_github_link(username, "password_changed")
             return None
@@ -641,6 +656,111 @@ class UserDb:
                 flush=True,
             )
         return removed
+
+    def get_passkeys(self, username, site):
+        """Return the passkeys a user has for a site, the oldest first."""
+        user = self._login_state(username)
+        if user is None:
+            return []
+        found = self.passkeys.find(
+            {"user_id": user["_id"], "rp_id": site.rp_id},
+            sort=[("created_at", ASCENDING), ("_id", ASCENDING)],
+        )
+        return [passkey for passkey in found if self._is_bound_passkey(user, passkey)]
+
+    def _is_bound_passkey(self, user, passkey):
+        """Report whether a passkey was added under the user's current password.
+
+        Another one ends here, however the password changed: whoever knew the old
+        one could have added it.
+        """
+        bind = _passkey_bind(passkey["_id"], user)
+        if hmac.compare_digest(passkey["password_bind"], bind):
+            return True
+        self._delete_passkey(user["username"], passkey, "password_changed")
+        return False
+
+    def add_passkey(self, username, name, made):
+        """Store a passkey `passkeys.new_passkey()` read, or return why it did not."""
+        user = self._login_state(username)
+        if user is None:
+            return "Not added: the user does not exist."
+        held = {"user_id": user["_id"], "rp_id": made["rp_id"]}
+        if self.passkeys.count_documents(held) >= PASSKEYS_MAX:
+            return f"Not added: you have {PASSKEYS_MAX} passkeys. Remove one first."
+        passkey = {
+            **made,
+            "user_id": user["_id"],
+            "name": name,
+            "password_bind": _passkey_bind(made["_id"], user),
+            "created_at": datetime.now(UTC),
+            "used_challenges": [],
+        }
+        passkey_schema.validate(passkey)
+        try:
+            # An insert and never an update: whoever sends the id of a passkey of
+            # another user would else replace its key or lock the user out.
+            self.passkeys.insert_one(passkey)
+        except DuplicateKeyError:
+            return "Not added: this passkey is in use already."
+        self._log_passkey("added to", username, passkey)
+        return None
+
+    def prove_passkey(self, site, pending, answer):
+        """Return the user and the passkey that signed a challenge, once.
+
+        `pending` is the challenge from the session. Raise PasskeyError for an
+        answer that proves nothing.
+        """
+        proof = passkeys.parse_proof(answer)
+        passkey = self.passkeys.find_one({"_id": proof.id, "rp_id": site.rp_id})
+        user = passkey and self.users.find_one({"_id": passkey["user_id"]})
+        if not user or not self._is_bound_passkey(user, passkey):
+            raise passkeys.PasskeyError(reason="unknown-passkey")
+        count = passkeys.check_proof(proof, passkey, site, pending)
+        # A copy of the session cookie holds the challenge too, so this write
+        # decides who used it, on whichever instance.
+        used = self.passkeys.update_one(
+            {"_id": passkey["_id"], "used_challenges": {"$ne": pending["challenge"]}},
+            {
+                "$set": {"sign_count": count, "last_used_at": datetime.now(UTC)},
+                "$push": {
+                    "used_challenges": {
+                        "$each": [pending["challenge"]],
+                        "$slice": -PASSKEY_CHALLENGES_KEPT,
+                    }
+                },
+            },
+        )
+        if not used.modified_count:
+            raise passkeys.PasskeyError(reason="used-challenge")
+        if 0 < passkey["sign_count"] >= count:
+            self._log_passkey("without a higher count, of", user["username"], passkey)
+        return user, passkey
+
+    def remove_passkey(self, username, passkey_id, *, removed_by=None):
+        """Remove a passkey of this user, and report whether there was one."""
+        user = self._login_state(username)
+        passkey = user and self.passkeys.find_one(
+            {"_id": passkey_id, "user_id": user["_id"]}
+        )
+        if not passkey:
+            return False
+        return self._delete_passkey(username, passkey, "removed", removed_by)
+
+    def _delete_passkey(self, username, passkey, reason, removed_by=None):
+        by = f", by: {removed_by}" if removed_by else ""
+        deleted = self.passkeys.delete_one({"_id": passkey["_id"]}).deleted_count
+        if deleted:
+            self._log_passkey(f"removed ({reason}{by}) from", username, passkey)
+        return bool(deleted)
+
+    def _log_passkey(self, event, username, passkey):
+        print(
+            f"Passkey {event} user: {username}, algorithm: {passkey['algorithm']}, "
+            f"site: {passkey['rp_id']}",
+            flush=True,
+        )
 
     def get_users(self):
         return self.users.find(sort=[("_id", ASCENDING)])
@@ -743,14 +863,18 @@ class UserDb:
         )
         self.clear_cache()
 
-    def forget_github(self, user):
-        """Delete what is kept of the GitHub account of a user who is removed."""
-        for collection in (self.github_links, self.github_pending_links):
+    def forget_logins(self, user):
+        """Delete the GitHub account and the passkeys of a user who is removed."""
+        for collection in (
+            self.github_links,
+            self.github_pending_links,
+            self.passkeys,
+        ):
             collection.delete_many({"user_id": user["_id"]})
 
     def remove_user(self, user, rejector):
         # Before the user, so a failure in between leaves no link without one.
-        self.forget_github(user)
+        self.forget_logins(user)
         result = self.users.delete_one({"_id": user["_id"]})
         if result.deleted_count > 0:
             # User successfully deleted

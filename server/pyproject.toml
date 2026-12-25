@@ -38,6 +38,7 @@ dependencies = [
     "valgebra>=0.0.44,<0.0.45",
     "valgebra-jsonschema>=0.0.20,<0.0.21",
     "valgebra-planning[mcp]>=0.0.20,<0.0.21",
+    "webauthn>=3.1.0",
     "zxcvbn>=4.5.0",
 ]
 

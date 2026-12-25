@@ -402,6 +402,7 @@ Cookie ownership is split intentionally:
 | `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
 | `github_pending` | string | Key of the GitHub account that waits for its user |
+| `passkey_challenge` | dict | The challenge a device has to answer, its use and its end |
 
 ### Session validity
 
@@ -849,6 +850,35 @@ that changes the password goes on, since it gave the password.
 Without the settings of a GitHub App the three routes answer 404 and no page
 offers to link an account, to log in or to register with one. A link still
 shows, and the user or an approver can end it.
+
+### Passkeys
+
+A passkey is a key pair a phone, a computer, a password manager or a security
+key makes for one site ([WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/)).
+The device keeps the private key, and signs with it after a fingerprint, a face
+or a PIN. The server stores the public key, which opens no account.
+
+Passkeys need a `FISHTEST_URL` with HTTPS, or with the name `localhost`. The
+server asks for and accepts:
+
+| Subject | Rule |
+|---------|------|
+| Site | the host name and the origin of `FISHTEST_URL`; a passkey works on no other host name |
+| User verification | required, so a passkey stands for a password and a second factor |
+| Algorithm | the first the device can make of ML-DSA-65, ML-DSA-44, ES384, ES256 and RS256 |
+| Challenge | 32 random bytes in the session, for 5 minutes, one purpose and one answer |
+| Frame | none: an answer given in a frame of another site is refused |
+| Attestation | not asked for, so any device or password manager works |
+
+A passkey belongs to the user who added it, and its id to no second one. A user
+has at most `PASSKEYS_MAX` for a site (`constants.py`).
+
+A passkey whose count of signatures does not grow can be a copy or a faulty
+device. The server accepts it and writes a line to the log.
+
+A passkey ends when the user removes it, when the password changes, on `/user` or
+by a write to the database, because whoever knew the old password could have
+added it, and when the user is removed.
 
 ### Access control
 

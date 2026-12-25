@@ -7,6 +7,12 @@ PASSWORD_MAX_LENGTH = 72
 # the requests that need an approver. A scope allows what every scope before it
 # allows. A token has one scope; a user holds at most one token of each.
 API_TOKEN_SCOPES = ("read", "write", "admin")
+
+PASSKEYS_MAX = 10
+PASSKEY_NAME_MAX_LENGTH = 50
+# A passkey signs far fewer challenges than this while one is valid.
+PASSKEY_CHALLENGES_KEPT = 32
+
 VALID_USERNAME_PATTERN = "[A-Za-z0-9]{2,}"
 
 supported_compilers = ["clang++", "g++"]
