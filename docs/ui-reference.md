@@ -822,13 +822,9 @@ the database, which then opens the account.
 The end of a link ends every session a GitHub login made under it. The session
 that changes the password goes on, since it gave the password.
 
-The account page, the user's own and an approver's view of it, lists the newest
-20 changes of the link, and the server deletes each after
-`GITHUB_EVENTS_KEPT_DAYS` (`http/settings.py`).
-
 Without the settings of a GitHub App the three routes answer 404 and no page
-offers to link an account, to log in or to register with one. A link and
-its changes still show, and the user or an approver can end the link.
+offers to link an account, to log in or to register with one. A link still
+shows, and the user or an approver can end it.
 
 ### Access control
 

@@ -195,9 +195,8 @@ The server stores no token of GitHub, and of an account its id and login:
 |------------|------|
 | `github_links` | until the link [ends](ui-reference.md#github-account) |
 | `github_pending_links` | 10 minutes, for an account that waits for its user or the signup form |
-| `github_events` | 365 days after a change of a link |
 
-Removing a user deletes all three. The backup of `utils/backup.sh` holds them.
+Removing a user deletes both. The backup of `utils/backup.sh` holds them.
 
 ### Logs of logins
 
@@ -453,16 +452,15 @@ The `api_tokens` collection needs this before API tokens are used. Without the
 indexes each token lookup scans the collection, one token per user and scope
 is not enforced, and expired tokens stay in the collection.
 
-Linking GitHub accounts uses three collections:
+Linking GitHub accounts uses two collections:
 
 ```bash
-.venv/bin/python utils/create_indexes.py github_links github_pending_links github_events
+.venv/bin/python utils/create_indexes.py github_links github_pending_links
 ```
 
-Without the indexes a user can end up with two links, each page of a logged-in
-user scans `github_events`, and expired documents stay in the last two. A GitHub
-account is linked to one user with or without them, because its id is the key of
-the link.
+Without the indexes a user can end up with two links, and expired documents stay
+in the second collection. A GitHub account is linked to one user with or without
+them, because its id is the key of the link.
 
 ## MongoDB hardening
 

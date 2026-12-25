@@ -1,12 +1,3 @@
 {% macro account(login, id) -%}
 <strong>{{ login }}</strong> (id {{ id }})
 {%- endmacro %}
-
-{% macro event(e) -%}
-GitHub account {{ account(e.login, e.github_id) }}
-{%- if e.kind == "linked" %} was linked
-{%- elif e.kind == "unlinked" %} was unlinked
-{%- elif e.kind == "removed" %} was unlinked by an approver
-{%- else %} was unlinked by a password change
-{%- endif %} on {{ format_date(e.at) }}
-{%- endmacro %}

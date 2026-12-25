@@ -422,7 +422,6 @@ class GitHubTestCase(UiUserTestCase):
         for collection in (
             self.userdb.github_links,
             self.userdb.github_pending_links,
-            self.userdb.github_events,
         ):
             collection.delete_many({})
         self.userdb.users.delete_many({"username": self.other})
@@ -477,9 +476,6 @@ class GitHubTestCase(UiUserTestCase):
         user = self.userdb.users.find_one({"username": self.username})
         return self.userdb.github_links.find_one({"user_id": user["_id"]})
 
-    def kinds(self):
-        return [e["kind"] for e in self.userdb.get_github_events(self.username)]
-
     def make_other(self, *, approver=False):
         test_support.ensure_active_user(self.userdb, self.other)
         if approver:
@@ -507,15 +503,15 @@ class TestLink(GitHubTestCase):
         self.assertEqual(self.confirm().headers["location"], "/user")
         link = self.stored()
         self.assertEqual((link["_id"], link["login"]), (1, "octocat"))
-        self.assertIn("Linked: <strong>octocat</strong> (id 1)", self.page())
-        self.assertEqual(self.kinds(), ["linked"])
+        page = self.page()
+        self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
+        self.assertEqual(page.count("octocat"), 1)
 
     def test_nothing_else_of_github_is_kept(self):
         with mock.patch("builtins.print") as log:
             self.link()
         for text in (
             str(list(self.userdb.github_links.find())),
-            str(list(self.userdb.github_events.find())),
             str(self.client.cookies),
             str(log.call_args_list),
         ):
@@ -658,7 +654,6 @@ class TestLink(GitHubTestCase):
             links.insert_one.side_effect = DuplicateKeyError("")
             error = self.userdb.confirm_github_link(self.username, self.password, first)
         self.assertIn("another request was faster", error)
-        self.assertEqual(self.kinds(), [])
         self.assertIsNone(find({"_id": 1}))
         self.assertIsNone(
             self.userdb.confirm_github_link(self.username, self.password, second)
@@ -689,7 +684,6 @@ class TestLink(GitHubTestCase):
         self.confirm()
         self.assertEqual(self.userdb.github_pending_links.count_documents({}), 0)
         self.assertEqual(self.confirm().headers["location"], "/user")
-        self.assertEqual(self.kinds(), ["linked"])
 
     def test_one_github_account_has_one_user(self):
         self.link()
@@ -700,7 +694,6 @@ class TestLink(GitHubTestCase):
         self.assertIn("the GitHub account octocat is linked to another user", page)
         self.assertIn("No GitHub account is linked", page)
         self.assertEqual(self.userdb.github_links.count_documents({}), 1)
-        self.assertEqual(self.userdb.get_github_events(self.other), [])
 
     def test_one_user_has_one_github_account(self):
         self.authorize()
@@ -732,9 +725,8 @@ class TestLink(GitHubTestCase):
     def test_the_feature_off(self):
         self.link()
         with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
-            # The user keeps the link, its history and the way to end it.
+            # The user keeps the link and the way to end it.
             page = self.page()
-            self.assertIn("was linked", page.partition('id="github-events"')[2])
             self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
             self.assertIn("Login with GitHub is off", page)
             self.assertNotIn("Link GitHub account", page)
@@ -747,8 +739,6 @@ class TestLink(GitHubTestCase):
             self.assertIn("Remove GitHub link", self.page(url, approver))
             self.post("/user", github="unlink", github_password=self.password)
             self.assertIsNone(self.stored())
-            self.assertIn("was unlinked", self.page())
-            self.userdb.github_events.delete_many({})
             self.assertNotIn("github-account", self.page())
             self.assertNotIn("github-account", self.page(url, approver))
 
@@ -768,7 +758,6 @@ class TestUnlink(GitHubTestCase):
     def test_unlink(self):
         self.post("/user", github="unlink")
         self.assertIsNone(self.stored())
-        self.assertEqual(self.kinds(), ["unlinked", "linked"])
 
     def test_a_linked_user_types_no_password(self):
         page = self.page()
@@ -818,7 +807,6 @@ class TestUnlink(GitHubTestCase):
             self.post(url, approver, github="remove")
         self.assertIn(f"by: {self.other}", str(log.call_args_list))
         self.assertIsNone(self.stored())
-        self.assertEqual(self.kinds(), ["removed", "linked"])
 
     def test_a_block_and_an_unblock_remove_the_link(self):
         approver = self.make_other(approver=True)
@@ -855,8 +843,6 @@ class TestUnlink(GitHubTestCase):
             tests_repo=self.tests_repo,
         )
         self.assertIsNone(self.stored())
-        self.assertEqual(self.kinds(), ["password_changed", "linked"])
-        self.assertIn("was unlinked by a password change", self.page())
 
     def test_a_password_written_to_the_database_ends_the_link(self):
         self.assertIsNotNone(self.userdb.github_link(self.username))
@@ -866,7 +852,6 @@ class TestUnlink(GitHubTestCase):
         # The user cached here still has the old password, and does not count.
         self.assertIsNone(self.userdb.github_link(self.username))
         self.assertIsNone(self.stored())
-        self.assertEqual(self.kinds(), ["password_changed", "linked"])
 
     def test_a_link_confirmed_with_a_password_since_replaced(self):
         self.userdb.remove_github_link(self.username, "unlinked")
@@ -889,7 +874,6 @@ class TestUnlink(GitHubTestCase):
         for collection in (
             self.userdb.github_links,
             self.userdb.github_pending_links,
-            self.userdb.github_events,
         ):
             self.assertEqual(collection.count_documents({}), 0)
 
@@ -1120,7 +1104,6 @@ class TestLogin(GitHubTestCase):
         self.assert_ended()
         self.assertEqual(self.log_in(), "/signup")
         self.assertIsNone(self.stored())
-        self.assertEqual(self.kinds(), ["password_changed", "linked"])
 
     def test_the_end_of_the_link_ends_it_for_good(self):
         approver = self.make_other(approver=True)
@@ -1225,7 +1208,6 @@ class TestLogin(GitHubTestCase):
         link = self.stored()
         self.assertEqual(link["login"], "renamed")
         github_link_schema.validate(link)
-        self.assertEqual(self.kinds(), ["linked"])
 
     def test_a_visitor_who_logged_in_meanwhile(self):
         state = self.begin()
@@ -1287,7 +1269,6 @@ class TestCleanup(GitHubTestCase):
         for collection in (
             self.userdb.github_links,
             self.userdb.github_pending_links,
-            self.userdb.github_events,
         ):
             self.assertEqual(collection.count_documents({}), 0)
 
@@ -1520,7 +1501,6 @@ class TestUserWithoutPassword(SignupTestCase):
         self.assertIn("It is the only login of the account", page)
         self.assertNotIn('type="password"', page)
         self.assertNotIn("Unlink GitHub account", page)
-        self.assertIn("was linked", page)
 
     def test_no_password_opens_the_user(self):
         for password in ("", "None", "null", self.signup_password):
@@ -1577,14 +1557,13 @@ class TestUserWithoutPassword(SignupTestCase):
 class TestIndexes(GitHubTestCase):
     def test_the_index_script(self):
         with mock.patch.object(create_indexes, "db", self.rundb.db):
-            for name in ("github_links", "github_pending_links", "github_events"):
+            for name in ("github_links", "github_pending_links"):
                 getattr(create_indexes, f"create_{name}_indexes")()
                 self.addCleanup(self.rundb.db[name].drop_indexes)
         links = self.rundb.db["github_links"].index_information()
         self.assertTrue(links["user_id_1"]["unique"])
-        for name in ("github_pending_links", "github_events"):
-            index = self.rundb.db[name].index_information()["expires_at_1"]
-            self.assertEqual(index["expireAfterSeconds"], 0)
+        pending = self.rundb.db["github_pending_links"].index_information()
+        self.assertEqual(pending["expires_at_1"]["expireAfterSeconds"], 0)
         self.link()
 
 

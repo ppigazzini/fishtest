@@ -1,5 +1,5 @@
 {% extends "base.html.j2" %}
-{% from "github_macros.html.j2" import account as github_account, event as github_event %}
+{% from "github_macros.html.j2" import account as github_account %}
 
 {% block title %}{% if profile %}Profile | Stockfish Testing{% else %}User Management | Stockfish Testing{% endif %}{% endblock %}
 
@@ -298,13 +298,6 @@
             Remove GitHub link
           </button>
         </form>
-      {% endif %}
-      {% if github.events %}
-        <ul id="github-events" class="list-unstyled small mt-3">
-          {% for event in github.events %}
-            <li>{{ github_event(event) }}.</li>
-          {% endfor %}
-        </ul>
       {% endif %}
     </section>
   {% endif %}

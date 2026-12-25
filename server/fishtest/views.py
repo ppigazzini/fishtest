@@ -2328,17 +2328,16 @@ def _github_section(
     *,
     profile: bool,
 ) -> dict[str, Any] | None:
-    """Describe the GitHub link of a user and its changes, or None to show none.
+    """Describe the GitHub link of a user, or None to show none.
 
-    With the feature off a link and its changes still show, and the user or an
-    approver can end it.
+    With the feature off a link still shows, and the user or an approver can end
+    it.
     """
     can_link = profile and github_login.github_app() is not None
     link = request.userdb.github_link(user_name)
-    events = request.userdb.get_github_events(user_name)
-    if not (can_link or link or events):
+    if not (can_link or link):
         return None
-    return {"link": link, "events": events, "can_link": can_link}
+    return {"link": link, "can_link": can_link}
 
 
 def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
