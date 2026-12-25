@@ -142,12 +142,11 @@ class WorkerApi(GenericApi):
             self.handle_error(without_password(e))
 
     def validate_username_password(self):
-        # is the supplied password correct?
-        token = self.request.userdb.authenticate(
+        # is the supplied password, or API token in its place, correct?
+        token = self.request.userdb.authenticate_worker(
             self.request_body["worker_info"]["username"],
             self.request_body["password"],
             address=self.request.remote_addr,
-            cached=True,
         )
         if token.get("error_code") == "throttled":
             self.handle_error(

@@ -262,7 +262,8 @@
       <p>
         Scripts send a token in an <code>Authorization: Bearer</code> header. A
         <code>read</code> token reads what needs a login; a <code>write</code>
-        token also changes data, such as uploading a net.
+        token also changes data, such as uploading a net, and runs a worker, which
+        takes it in place of the password.
         {% if api_tokens | selectattr("scope", "equalto", "admin") | list %}
           An <code>admin</code> token also makes the requests that need an
           approver.

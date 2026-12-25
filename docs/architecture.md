@@ -217,8 +217,8 @@ flowchart LR
 ```
 
 - **Worker API**: `api_router` handles all `/api/*` endpoints. Worker
-  endpoints require authentication: `password` and `worker_info.username` in
-  the POST body.
+  endpoints require authentication: `password`, or an API token in its place,
+  and `worker_info.username` in the POST body.
 - **UI**: `views_router` handles all HTML-rendering endpoints. Routes are
   registered from the `_VIEW_ROUTES` table via `_register_view_routes()`.
 - **Static assets**: `StaticFiles` mount serves `/static/*`.
