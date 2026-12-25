@@ -70,6 +70,7 @@ class ConfirmationTestCase(GitHubTestCase):
         yield "unlink", "/user", {"github": "unlink", "github_login": "octocat"}
         yield "passkey", "/user", {"passkey": "add", "passkey_name": "Mine"}
         yield "passkey removal", "/user", {"passkey": "remove", "passkey_id": "x"}
+        yield "recovery code", "/user", {"recovery_code": "create"}
         yield "linked account", "/login/github/link", {"github_id": "2"}
 
     def pending_link(self):

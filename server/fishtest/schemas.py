@@ -488,6 +488,16 @@ passkey_schema = Validator(
     }
 )
 
+# The one recovery code of a user, whose id is the key.
+recovery_code_schema = Validator(
+    {
+        "_id": ObjectId,
+        "code_hash": Annotated[str, Regex(r"[0-9a-f]{64}")],
+        "password_bind": Annotated[str, Regex(r"[0-9a-f]{64}")],
+        "created_at": datetime_utc,
+    }
+)
+
 kvstore_schema = Validator(
     {
         "_id": str,

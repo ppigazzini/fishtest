@@ -204,7 +204,7 @@ class TestAccountPage(PasskeyPageTestCase):
         self.assertIn(passkeys.CHALLENGE_KEY, session)
 
 
-class TestOnlyLogin(PasskeyPageTestCase):
+class NoPasswordTestCase(PasskeyPageTestCase):
     """A user without a password, as one registered with GitHub."""
 
     def setUp(self):
@@ -237,6 +237,8 @@ class TestOnlyLogin(PasskeyPageTestCase):
     def remove(self, passkey):
         return self.post("/user", passkey="remove", passkey_id=passkey["_id"])
 
+
+class TestOnlyLogin(NoPasswordTestCase):
     def test_a_passkey_replaces_the_github_account(self):
         self.unlink()
         self.assertTrue(self.linked())

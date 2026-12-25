@@ -120,7 +120,7 @@
 {% set registration_time = format_date(user["registration_time"]) if user.get("registration_time") else "Unknown" %}
 {% set user_groups = user["groups"] %}
 {% set links_github = github and github.link and github.can_link %}
-{% set other_login = "fishtest password" if "password" in user else "passkey" %}
+{% set other_login = "fishtest password" if "password" in user else "passkey" if passkeys else "recovery code" %}
 
 <div class="col-limited-size">
   <header class="text-md-center py-2">
@@ -455,6 +455,38 @@
           </div>
           <button type="submit" class="btn btn-primary w-100">Add passkey</button>
         </form>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if profile and (recovery_code or passkeys or links_github or "password" not in user) %}
+    <section id="recovery-code" class="mt-4">
+      <h4>Recovery code</h4>
+      <p>
+        It logs you in once, for an hour, when your other logins are lost.
+        {% if recovery_code %}
+          Created: {{ format_date(recovery_code.created_at) }}.
+        {% else %}
+          You have none.
+        {% endif %}
+      </p>
+      {% if new_recovery_code %}
+        <div class="alert alert-warning">
+          <p class="mb-2">
+            Copy this code now, and keep it apart from your devices. It is not shown
+            again.
+          </p>
+          <code id="new-recovery-code" class="user-select-all">{{ new_recovery_code }}</code>
+        </div>
+      {% elif confirmed %}
+        <form id="recovery_code_form" action="/user" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button name="recovery_code" value="create" type="submit" class="btn btn-primary w-100">
+            {{ "Replace the" if recovery_code else "Create a" }} recovery code
+          </button>
+        </form>
+      {% else %}
+        {{ confirm_button("change the recovery code") }}
       {% endif %}
     </section>
   {% endif %}

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import math
@@ -41,6 +42,7 @@ from fishtest.schemas import (
     github_link_schema,
     github_pending_link_schema,
     passkey_schema,
+    recovery_code_schema,
     user_schema,
 )
 from fishtest.schemas import tests_repo as tests_repo_schema
@@ -170,6 +172,23 @@ def _hash_api_token(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+_RECOVERY_CODE_BYTES = 15
+
+
+def _new_recovery_code():
+    # 24 letters and digits in groups of four, without the 0, 1, 8 and 9 a reader
+    # takes for a letter.
+    code = base64.b32encode(secrets.token_bytes(_RECOVERY_CODE_BYTES)).decode()
+    return "-".join(code[i : i + 4] for i in range(0, len(code), 4))
+
+
+def _hash_recovery_code(code):
+    # 120 random bits: from 112 on a fast hash without salt will do (NIST SP
+    # 800-63B-4, section 3.1.2.2). The user can type it without the groups.
+    typed = "".join(code.split()).replace("-", "").upper()
+    return hashlib.sha256(typed.encode()).hexdigest()
+
+
 GITHUB_REQUEST_EXPIRED = "The GitHub request has expired. Try again."
 
 
@@ -237,6 +256,7 @@ class UserDb:
         self.github_links = self.db["github_links"]
         self.github_pending_links = self.db["github_pending_links"]
         self.passkeys = self.db["passkeys"]
+        self.recovery_codes = self.db["recovery_codes"]
         self.top_month = self.db["top_month"]
 
     def clear_cache(self):
@@ -378,6 +398,101 @@ class UserDb:
             "authenticated": True,
             "password": user.get("password", ""),
             "passkey_id": passkey["_id"],
+        }
+
+    def recovery_code(self, username):
+        """Return the record of the recovery code of a user, or None.
+
+        A code made under another password ends here: whoever knew the old one could
+        have made it.
+        """
+        user = self._login_state(username)
+        record = user and self.recovery_codes.find_one({"_id": user["_id"]})
+        if not record:
+            return None
+        bind = _password_bind(
+            bytes.fromhex(record["code_hash"]), username, user.get("password", "")
+        )
+        if not hmac.compare_digest(record["password_bind"], bind):
+            self.remove_recovery_code(username, "password_changed")
+            return None
+        return record
+
+    def create_recovery_code(self, username):
+        """Replace the recovery code of a user and return the new one.
+
+        Only the hash is stored, so this is the only time the code exists.
+        """
+        user = self._login_state(username)
+        if user is None:
+            return None
+        code = _new_recovery_code()
+        code_hash = _hash_recovery_code(code)
+        record = {
+            "_id": user["_id"],
+            "code_hash": code_hash,
+            "password_bind": _password_bind(
+                bytes.fromhex(code_hash), username, user.get("password", "")
+            ),
+            "created_at": datetime.now(UTC),
+        }
+        recovery_code_schema.validate(record)
+        self.recovery_codes.replace_one({"_id": user["_id"]}, record, upsert=True)
+        print(f"Recovery code created for user: {username}", flush=True)
+        return code
+
+    def remove_recovery_code(self, username, reason):
+        """Remove the recovery code of a user, and report whether there was one."""
+        user = self._login_state(username)
+        if user is None:
+            return False
+        deleted = self.recovery_codes.delete_one({"_id": user["_id"]}).deleted_count
+        if deleted:
+            print(
+                f"Recovery code removed from user: {username}, reason: {reason}",
+                flush=True,
+            )
+        return bool(deleted)
+
+    def authenticate_recovery_code(self, username, code, address):
+        """Use up the recovery code of a user, or return an error and its code.
+
+        A failure counts as a failed login. The user comes with the password, which
+        stamps the session.
+        """
+        user = self._login_state(username)
+        retry_after = user and failed_logins.retry_after(username, address)
+        if retry_after:
+            return {
+                "error": failed_logins.message(retry_after),
+                "error_code": "throttled",
+                "retry_after": math.ceil(retry_after),
+            }
+        record = self.recovery_code(username)
+        code_hash = _hash_recovery_code(code)
+        if not record or not hmac.compare_digest(record["code_hash"], code_hash):
+            if user is not None:
+                failed_logins.record(username, address)
+            return _login_error(
+                "Invalid username or recovery code.",
+                "invalid_credentials",
+                f"Login failed (recovery code): {_quoted(username)}, from: {address}",
+            )
+        error = _account_state_error(user, address)
+        if error:
+            return error
+        # Of two requests with the code, on whichever instance, one deletes it.
+        used = {"_id": user["_id"], "code_hash": code_hash}
+        if not self.recovery_codes.delete_one(used).deleted_count:
+            return _login_error(
+                "Invalid username or recovery code.",
+                "invalid_credentials",
+                f"Login failed (used recovery code): {username}, from: {address}",
+            )
+        return {
+            "username": username,
+            "authenticated": True,
+            "password": user.get("password", ""),
         }
 
     def log_login(self, username, method, address):
@@ -904,13 +1019,14 @@ class UserDb:
         self.clear_cache()
 
     def forget_logins(self, user):
-        """Delete the GitHub account and the passkeys of a user who is removed."""
+        """Delete every login of a user who is removed but the password."""
         for collection in (
             self.github_links,
             self.github_pending_links,
             self.passkeys,
         ):
             collection.delete_many({"user_id": user["_id"]})
+        self.recovery_codes.delete_one({"_id": user["_id"]})
 
     def remove_user(self, user, rejector):
         # Before the user, so a failure in between leaves no link without one.
