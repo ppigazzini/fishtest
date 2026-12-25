@@ -16,6 +16,7 @@ import test_support
 from bson.objectid import ObjectId
 from fastapi import HTTPException
 from ui_user_test_case import UiUserTestCase
+from valgebra import ValidationError
 
 from fishtest import nets
 from fishtest.api import UserApi
@@ -28,6 +29,7 @@ from fishtest.http.settings import (
     API_TOKEN_LIFETIMES_DAYS,
     FAILED_LOGIN_BURST,
 )
+from fishtest.schemas import api_token_schema
 from fishtest.userdb import API_TOKEN_SHAPE as TOKEN_RE
 from fishtest.userdb import is_api_token
 from utils import create_indexes, delta_update_users
@@ -582,9 +584,9 @@ class TestApiTokenOfAWorker(_TokenTestCase):
         )
         return response.status_code, response.json().get("error", "")
 
-    def test_a_write_or_an_admin_token_is_accepted(self):
+    def test_a_token_of_each_scope_but_read_is_accepted(self):
         self.set_approver(self.username, approver=True)
-        for scope in ("write", "admin"):
+        for scope in ("worker", "write", "admin"):
             with self.subTest(scope=scope):
                 self.assertEqual(self.call(self.create_token(scope=scope)), (200, ""))
         self.assertIsNotNone(self.stored(scope="write")["last_used_at"])
@@ -593,7 +595,79 @@ class TestApiTokenOfAWorker(_TokenTestCase):
     def test_a_read_token_is_refused_with_the_scope_it_has(self):
         status, error = self.call(self.create_token())
         self.assertEqual(status, 401)
-        self.assertIn("has the read scope, not write", error)
+        self.assertIn("has the read scope, not worker", error)
+
+    def test_a_worker_token_has_no_end(self):
+        token = self.create_token(scope="worker")
+        self.assertNotIn("expires_at", self.stored(scope="worker"))
+        with patch("fishtest.userdb.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.now(UTC) + timedelta(days=36500)
+            self.assertEqual(
+                self.userdb.api_token_grant(token), (self.username, "worker")
+            )
+
+    def test_a_worker_token_opens_nothing_else(self):
+        token = self.create_token(scope="worker")
+        headers = self.bearer(token)
+        for scope, path in (
+            ("read", f"/api/get_run/{OLD_RUN_ID}"),
+            ("write", "/api/upload_net/nn-0123456789ab.nnue"),
+        ):
+            with self.subTest(path=path):
+                method = self.client.get if scope == "read" else self.client.post
+                response = method(path, headers=headers)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(
+                    response.headers["www-authenticate"],
+                    f'Bearer error="insufficient_scope", scope="{scope}"',
+                )
+        for path in ("/user", "/tests/machines?q=abc"):
+            with self.subTest(path=path):
+                response = self.client.get(
+                    path, headers=headers, follow_redirects=False
+                )
+                self.assertEqual(response.status_code, 302)
+        # Nor does it log in on the page, as the password it stands in for does.
+        response = self.client.get("/login")
+        response = self.client.post(
+            "/login",
+            data={
+                "csrf_token": test_support.extract_csrf_token(response.text),
+                "username": self.username,
+                "password": token,
+            },
+            follow_redirects=False,
+        )
+        self.assertIn("Invalid username or password.", response.text)
+
+    def test_what_ends_the_other_tokens_ends_a_worker_token(self):
+        token = self.create_token(scope="worker")
+        self.assertEqual(self.call(token), (200, ""))
+        self.userdb.revoke_api_token(self.username)
+        self.assertEqual(self.call(token)[0], 401)
+        token = self.create_token(scope="worker")
+        self.set_blocked_in_database(self.username, blocked=True)
+        self.userdb.clear_cache()
+        self.assertEqual(self.call(token)[0], 401)
+        self.set_blocked_in_database(self.username, blocked=False)
+        self.assertEqual(self.call(token)[0], 401)
+        response = self.client.post(
+            "/api/revoke_token",
+            json={"token": self.create_token(scope="worker")},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.stored(scope="worker"))
+
+    def test_no_other_token_is_stored_without_an_end(self):
+        self.create_token(scope="worker")
+        record = self.stored(scope="worker")
+        api_token_schema.validate(record)
+        for scope in ("read", "write", "admin"):
+            with self.subTest(scope=scope), self.assertRaises(ValidationError):
+                api_token_schema.validate({**record, "scope": scope})
+        with self.assertRaises(ValidationError):
+            self.userdb.create_api_token(self.username, "write")
+        self.assertIsNone(self.stored(scope="write"))
 
     def test_the_token_of_another_user_is_refused(self):
         other = "TokenWorkerOther"
@@ -861,9 +935,9 @@ class TestMcpTokenCheck(_TokenTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text, "served")
 
-    def test_a_token_of_any_scope_is_served(self):
+    def test_a_token_of_each_scope_that_reads_is_served(self):
         self.set_approver(self.username, approver=True)
-        for scope in API_TOKEN_SCOPES:
+        for scope in ("read", "write", "admin"):
             with self.subTest(scope=scope):
                 response = self.post(self.create_token(scope=scope))
                 self.assertEqual(response.status_code, 200)
@@ -995,6 +1069,18 @@ class TestApiTokenProfilePage(_TokenTestCase):
         text = self.client.get("/user").text
         self.assertIn('<option value="admin">admin</option>', text)
         self.assertIn("An <code>admin</code> token also makes", text)
+
+    def test_worker_token_from_the_form(self):
+        for lifetime in (str(API_TOKEN_DEFAULT_LIFETIME_DAYS), None):
+            with self.subTest(lifetime=lifetime):
+                response = self.post_form("create", scope="worker", lifetime=lifetime)
+                self.assertIn("Copy this <code>worker</code> token now.", response.text)
+                self.assertIn("No end.", response.text)
+                token = TOKEN_RE.search(response.text).group(0)
+                self.assertEqual(
+                    self.userdb.api_token_grant(token), (self.username, "worker")
+                )
+        self.assertNotIn("Expires: ", self.client.get("/user").text)
 
     def test_admin_token_from_the_form(self):
         response = self.post_form("create", scope="admin")
@@ -1326,8 +1412,8 @@ class TestApiTokenScopeOrder(unittest.TestCase):
         )
         return UserApi(request).require_api_token(needed)
 
-    def test_the_scopes_are_read_write_admin(self):
-        self.assertEqual(API_TOKEN_SCOPES, ("read", "write", "admin"))
+    def test_the_scopes(self):
+        self.assertEqual(API_TOKEN_SCOPES, ("worker", "read", "write", "admin"))
 
     def test_a_scope_allows_itself_and_every_scope_before_it(self):
         for rank, held in enumerate(API_TOKEN_SCOPES):

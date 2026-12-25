@@ -78,6 +78,7 @@ from fishtest.constants import (
     PASSKEY_NAME_MAX_LENGTH,
     PASSWORD_MAX_LENGTH,
     VALID_USERNAME_PATTERN,
+    WORKER_SCOPE,
     supported_arches,
     supported_compilers,
 )
@@ -414,16 +415,25 @@ user_schema = Validator(
 
 revoke_token_schema = Validator({"token": str})
 
+_api_token = {
+    "_id?": ObjectId,
+    "token_hash": Annotated[str, Regex(r"[0-9a-f]{64}")],
+    "username": username,
+    "created_at": datetime_utc,
+    "last_used_at?": datetime_utc,
+}
+# A token of every scope but `worker` ends.
 api_token_schema = Validator(
-    {
-        "_id?": ObjectId,
-        "token_hash": Annotated[str, Regex(r"[0-9a-f]{64}")],
-        "username": username,
-        "scope": Literal[API_TOKEN_SCOPES],
-        "created_at": datetime_utc,
-        "expires_at": datetime_utc,
-        "last_used_at?": datetime_utc,
-    }
+    union(
+        {**_api_token, "scope": WORKER_SCOPE},
+        {
+            **_api_token,
+            "scope": Literal[
+                tuple(scope for scope in API_TOKEN_SCOPES if scope != WORKER_SCOPE)
+            ],
+            "expires_at": datetime_utc,
+        },
+    )
 )
 
 # GitHub gives an account a positive id for good and a login its owner can

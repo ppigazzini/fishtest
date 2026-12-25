@@ -246,13 +246,15 @@ class TestHttpApp(unittest.TestCase):
         self.assertEqual(started_with, set())
 
 
-# The one API token `_McpUserDbStub` accepts.
+# The API tokens `_McpUserDbStub` knows.
 MCP_TOKEN = "fst_" + "t" * 49
+MCP_WORKER_TOKEN = "fst_" + "w" * 49
 
 
 class _McpUserDbStub:
     def api_token_grant(self, token):
-        return ApiTokenGrant("user00", "read") if token == MCP_TOKEN else None
+        scope = {MCP_TOKEN: "read", MCP_WORKER_TOKEN: "worker"}.get(token)
+        return ApiTokenGrant("user00", scope) if scope else None
 
 
 class _McpRunDbStub(_RunDbStub):
@@ -462,6 +464,7 @@ class TestMcpEndpoint(unittest.TestCase):
             ("Basic dXNlcjAwOnB3", "Bearer"),
             ("Bearer", refused),
             ("Bearer fst_unknown", refused),
+            (f"Bearer {MCP_WORKER_TOKEN}", refused),
             (f"Token {MCP_TOKEN}", "Bearer"),
         ):
             with self.subTest(authorization=authorization):

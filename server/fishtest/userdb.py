@@ -22,6 +22,7 @@ from fishtest.constants import (
     APPROVER_RECOVERY_CODE_HOURS,
     PASSKEY_CHALLENGES_KEPT,
     PASSKEYS_MAX,
+    WORKER_SCOPE,
 )
 from fishtest.github_login import github_app
 from fishtest.http.cookie_session import (
@@ -323,8 +324,8 @@ class UserDb:
     def authenticate_worker(self, username, password, address):
         """Check what a worker sends as its password: the password or a token.
 
-        The token needs the `write` scope and is the user's own. Both checks take
-        an answer up to two minutes old.
+        The token is the user's own and of any scope but `read`. Both checks take an
+        answer up to two minutes old.
         """
         if not is_api_token(password):
             return self.authenticate(username, password, address, cached=True)
@@ -335,9 +336,9 @@ class UserDb:
                 "invalid_credentials",
                 f"Login failed (wrong API token): {_quoted(username)}, from: {address}",
             )
-        if grant.scope not in API_TOKEN_SCOPES[API_TOKEN_SCOPES.index("write") :]:
+        if grant.scope == "read":
             return _login_error(
-                f"This API token has the {grant.scope} scope, not write.",
+                f"This API token has the {grant.scope} scope, not {WORKER_SCOPE}.",
                 "insufficient_scope",
                 f"Login failed (token scope): {_quoted(username)}, from: {address}",
             )
@@ -521,11 +522,12 @@ class UserDb:
             flush=True,
         )
 
-    def create_api_token(self, username, scope, lifetime_days):
+    def create_api_token(self, username, scope, lifetime_days=None):
         """Replace the user's token of `scope` and return the new one.
 
         Only the hash is stored, so this is the only time the token exists. A blocked
-        or pending user, or a scope the user may not hold, gets None and no token.
+        or pending user, or a scope the user may not hold, gets None and no token. A
+        `worker` token has no lifetime, and one of another scope needs it.
         """
         if not self.is_active_user(username) or scope not in self.api_token_scopes(
             username,
@@ -538,8 +540,9 @@ class UserDb:
             "username": username,
             "scope": scope,
             "created_at": now,
-            "expires_at": now + timedelta(days=lifetime_days),
         }
+        if scope != WORKER_SCOPE and lifetime_days is not None:
+            record["expires_at"] = now + timedelta(days=lifetime_days)
         api_token_schema.validate(record)
         self.api_tokens.replace_one(
             {"username": username, "scope": scope},
@@ -654,7 +657,7 @@ class UserDb:
         record = self.api_tokens.find_one({"token_hash": _hash_api_token(token)})
         now = datetime.now(UTC)
         # The TTL index deletes an expired token within a minute or so.
-        if record is None or now >= record["expires_at"]:
+        if record is None or ("expires_at" in record and now >= record["expires_at"]):
             return None
         username = record["username"]
         user = self._login_state(username)

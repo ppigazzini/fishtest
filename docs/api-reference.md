@@ -38,7 +38,8 @@ web UI and external tools, which need a login or an API token for some reads.
 
 Every worker endpoint reads the credentials from the POST body: `password` at
 the top level and `username` inside `worker_info`. The `password` is the one of
-the account, or an [API token](#api-tokens) of the user with the `write` scope.
+the account, or an [API token](#api-tokens) of the user: one of the `worker` scope,
+or of `write` or `admin`.
 `UserDb.authenticate_worker()` checks them.
 
 - Wrong credentials: HTTP 401,
@@ -154,7 +155,7 @@ Every other worker endpoint validates the whole body against `api_schema`:
 
 | Field | Required | Content |
 |---|---|---|
-| `password` | yes | the account password, or an API token of the `write` scope |
+| `password` | yes | the account password, or an API token of the `worker` scope |
 | `worker_info` | yes | the worker description below, every key required, no other key |
 | `run_id` | no | the run, 24 hexadecimal digits |
 | `task_id` | no | the task's index in the run; requires `run_id` |
@@ -348,12 +349,14 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
 
 - A user creates, replaces, and revokes their tokens on the `/user` page. A
   token has one scope, and a user has at most one token of each. Each scope
-  also allows what the scopes above it in the table allow:
+  also allows what the scopes above it in the table allow, but `read` runs no
+  worker:
 
   | Scope | Allows |
   |---|---|
+  | `worker` | the [worker endpoints](#authentication), in the `password` field, and nothing in the header |
   | `read` | the requests in this section that need a login, and the [MCP endpoint](mcp.md#authentication) |
-  | `write` | the requests that change data, such as [`POST /api/upload_net/{name}`](#post-apiupload_netname), and the [worker endpoints](#authentication) |
+  | `write` | the requests that change data, such as [`POST /api/upload_net/{name}`](#post-apiupload_netname) |
   | `admin` | the requests that need an approver |
 
 - A token on a request that needs a higher scope returns HTTP 403 with
@@ -364,7 +367,8 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
 - The page shows a new token once. The server stores only its SHA-256 hash.
 - A token stops working at the end of the lifetime chosen when it is created,
   one of `API_TOKEN_LIFETIMES_DAYS` (`http/settings.py`). The database then
-  deletes it.
+  deletes it. A `worker` token has no end: whoever reads it on a machine can run
+  workers as its user, and reach nothing else of the account.
 - A token is `fst_` and 49 letters and digits: 43 random characters, then their
   CRC-32 (zlib) in 6 base-62 digits, `0-9A-Z` then `a-z`, most significant
   first. A secret scanner matches `fst_[0-9A-Za-z]{49}` and checks the last 6
