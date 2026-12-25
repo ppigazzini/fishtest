@@ -30,7 +30,11 @@
 
 {% macro confirm_button(change) %}
   <button type="submit" form="confirm_form" class="btn btn-primary w-100">
-    Confirm with {{ "GitHub" if links_github else "your password" }} to {{ change }}
+    {% if passkeys %}
+      Confirm that it is you to {{ change }}
+    {% else %}
+      Confirm with {{ "GitHub" if links_github else "your password" }} to {{ change }}
+    {% endif %}
   </button>
 {% endmacro %}
 
@@ -154,9 +158,13 @@
   </header>
 
   {% if profile and not confirmed %}
-    <form id="confirm_form" action="/login/confirm" method="POST">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    </form>
+    {% if passkeys %}
+      <form id="confirm_form" action="/login/confirm" method="GET"></form>
+    {% else %}
+      <form id="confirm_form" action="/login/confirm" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      </form>
+    {% endif %}
   {% endif %}
 
   <form id="profile_form" action="{{ request.url }}" method="POST" data-profile-mode="{{ '1' if profile else '0' }}">
@@ -367,7 +375,7 @@
       {% endif %}
       {% if github.link and "password" not in user %}
       {% elif profile and not confirmed %}
-        {% if links_github %}
+        {% if links_github and not passkeys %}
           <p>If GitHub does not open, log out and log in with your password.</p>
         {% endif %}
         {{ confirm_button("unlink it" if github.link else "link one") }}

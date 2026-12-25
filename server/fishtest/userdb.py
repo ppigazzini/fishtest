@@ -734,17 +734,19 @@ class UserDb:
         self._log_passkey("added to", username, passkey)
         return None
 
-    def prove_passkey(self, site, pending, answer):
+    def prove_passkey(self, site, pending, answer, *, username=None):
         """Return the user and the passkey that signed a challenge, once.
 
-        `pending` is the challenge from the session. Raise PasskeyError for an
-        answer that proves nothing.
+        `pending` is the challenge from the session. With `username` only a passkey
+        of this user will do. Raise PasskeyError for an answer that proves nothing.
         """
         proof = passkeys.parse_proof(answer)
         passkey = self.passkeys.find_one({"_id": proof.id, "rp_id": site.rp_id})
         user = passkey and self.users.find_one({"_id": passkey["user_id"]})
         if not user or not self._is_bound_passkey(user, passkey):
             raise passkeys.PasskeyError(reason="unknown-passkey")
+        if username not in (None, user["username"]):
+            raise passkeys.PasskeyError(reason="passkey-of-another-user")
         count = passkeys.check_proof(proof, passkey, site, pending)
         # A copy of the session cookie holds the challenge too, so this write
         # decides who used it, on whichever instance.

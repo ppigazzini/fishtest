@@ -2084,21 +2084,36 @@ def _changes_access(form: Mapping[str, Any], user_data: dict[str, Any]) -> bool:
 
 
 def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
-    """Ask a user to prove who they are again: by GitHub if linked, or password."""
+    """Ask a user to prove who they are again.
+
+    A passkey comes first. The other proof is GitHub if linked, or the password.
+    """
     _append_no_store_headers(request)
     _append_opener_policy_header(request)
     userid = ensure_logged_in(request)
     if isinstance(userid, RedirectResponse):
         return userid
     link = request.userdb.github_link(userid) if github_login.github_app() else None
+    user_data = request.userdb.read_user(userid)
+    with_password = link is None and "password" in user_data
     if request.method == "POST":
-        if link:
-            return _start_github(request, userid, linked_login=link["login"])
         password = _form_string_value(request.POST, "password").strip()
-        user_data = request.userdb.read_user(userid)
-        if password and _confirm_password(request, user_data, password):
+        if _form_string_value(request.POST, "passkey_answer"):
+            if _confirm_passkey(request, userid):
+                return _confirmed(request, userid, "passkey")
+        elif link:
+            return _start_github(request, userid, linked_login=link["login"])
+        elif (
+            with_password
+            and password
+            and _confirm_password(request, user_data, password)
+        ):
             return _confirmed(request, userid, "password")
-    return {"with_github": link is not None}
+    return {
+        "with_passkey": bool(_passkey_rows(request, userid)),
+        "with_github": link is not None,
+        "with_password": with_password,
+    }
 
 
 def _confirmed(request: _ViewContext, userid: str, method: str) -> RedirectResponse:
@@ -2449,10 +2464,13 @@ def passkey_options(request: _ViewContext) -> Response:
         raise StarletteHTTPException(status_code=404)
     session_data = request.session.data
     userid = request.authenticated_userid
-    if _form_string_value(request.POST, "use") == "login":
-        options = passkeys.options_to_prove(session_data, site, "login")
-    elif userid and session_is_confirmed(session_data):
-        held = request.userdb.get_passkeys(userid, site)
+    held = request.userdb.get_passkeys(userid, site) if userid else []
+    use = _form_string_value(request.POST, "use")
+    if use == "login":
+        options = passkeys.options_to_prove(session_data, site, use)
+    elif use == "confirm" and held:
+        options = passkeys.options_to_prove(session_data, site, use, held)
+    elif use == "add" and userid and session_is_confirmed(session_data):
         options = passkeys.options_to_add(session_data, site, userid, held)
     else:
         raise StarletteHTTPException(status_code=403)
@@ -2484,6 +2502,25 @@ def _apply_passkey_form(request: _ViewContext, userid: str) -> RedirectResponse:
         _log_passkey_failure(request, e)
         return _to_profile(request, "The passkey was not added. Try again.")
     return _to_profile(request, request.userdb.add_passkey(userid, name, made))
+
+
+def _confirm_passkey(request: _ViewContext, userid: str) -> bool:
+    """Check that a passkey of this user, and of no other, signed the challenge."""
+    site = _passkey_site(request)
+    if site is None:
+        raise StarletteHTTPException(status_code=404)
+    try:
+        request.userdb.prove_passkey(
+            site,
+            passkeys.take_challenge(request.session.data, "confirm"),
+            _form_string_value(request.POST, "passkey_answer"),
+            username=userid,
+        )
+    except passkeys.PasskeyError as e:
+        _log_passkey_failure(request, e)
+        request.session.flash("The passkey was not accepted. Try again.", "error")
+        return False
+    return True
 
 
 def _log_passkey_failure(request: _ViewContext, error: passkeys.PasskeyError) -> None:

@@ -59,7 +59,7 @@
     form.classList.remove("d-none");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const button = form.querySelector("button[type=submit]");
+      const button = event.submitter;
       button.disabled = true;
       try {
         await answer(form);
