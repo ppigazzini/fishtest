@@ -9,7 +9,7 @@
   </header>
 
   {% if with_passkey %}
-    <form id="passkey_confirm_form" action="/login/confirm" method="POST" data-passkey="confirm" class="mb-3 d-none">
+    <form id="passkey_confirm_form" method="POST" data-passkey="confirm" class="mb-3 d-none">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="passkey_answer">
       <button type="submit" class="btn btn-primary w-100">Confirm with a passkey</button>
@@ -17,7 +17,7 @@
   {% endif %}
 
   {% set button = "btn btn-secondary w-100" if with_passkey else "btn btn-primary w-100" %}
-  <form id="confirm_form" action="/login/confirm" method="POST">
+  <form id="confirm_form" method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if with_github %}
       <button type="submit" class="{{ button }}">Confirm with GitHub</button>
