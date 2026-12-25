@@ -1190,17 +1190,20 @@ class TestLogin(GitHubTestCase):
         self.assert_ended(second)
         self.assertIsNone(self.stored())
 
-    def test_it_lasts_thirty_days(self):
-        self.log_in()
-        session = self.session()
-        self.assertEqual(session["remember_max_age"], 30 * 86400)
-        for days, opens in ((29, True), (30, False)):
-            login_time = int(time.time()) - days * 86400
-            client = self.replay(session | {AUTHENTICATED_AT_KEY: login_time})
-            self.assertEqual(self.access(client), (opens, opens))
+    def test_it_lasts_as_long_as_a_password_login(self):
+        for choice, lifetime in (("1", 400), ("0", 30)):
+            client = self.new_client()
+            client.cookies.set("login_remember_me", choice)
+            self.log_in(client)
+            session = self.session(client)
+            for days, opens in ((lifetime - 1, True), (lifetime, False)):
+                with self.subTest(choice=choice, days=days):
+                    login_time = int(time.time()) - days * 86400
+                    client = self.replay(session | {AUTHENTICATED_AT_KEY: login_time})
+                    self.assertEqual(self.access(client), (opens, opens))
 
     def test_remember_me_of_the_login_page(self):
-        for choice, lifetime in (("1", "max-age=2592000"), ("0", None)):
+        for choice, lifetime in (("1", "max-age=34560000"), ("0", None)):
             client = self.new_client()
             client.cookies.set("login_remember_me", choice)
             state = self.begin(client)

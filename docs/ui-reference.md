@@ -431,12 +431,12 @@ that can name a GitHub account. NIST SP 800-63B-4, section 5.1.1, keeps personal
 data out of a cookie. `HttpOnly` and the `__Host-` name hide these from scripts
 and other hosts, and not from whoever reads the browser's storage.
 
-A GitHub login lasts 30 days, with Remember me too. It stamps the session with
-the password as well, and with an HMAC of the link's random id and the client
-secret of the GitHub App. The session also ends with the link and with a new
-client secret, and counts as logged out while the server lacks the settings of
-the GitHub App. A later link of the same GitHub account has a new id and brings
-no session back.
+A GitHub login lasts as long as a password login, by the same choice of Remember
+me. It stamps the session with the password too, and with an HMAC of the link's
+random id and the client secret of the GitHub App. The session also ends with
+the link and with a new client secret, and counts as logged out while the server
+lacks the settings of the GitHub App. A later link of the same GitHub account
+has a new id and brings no session back.
 
 Every request with a logged-in session compares the stamps with the current
 password and link in the database, so a change reaches every instance at once. A
@@ -518,8 +518,8 @@ cookie, from `X-Forwarded-Proto` first. The names without the prefix:
 - `login_remember_me` is written by `POST /login` and mirrored by
    `static/js/application.js` through the shared browser cookie helper when the
    checkbox changes. It keeps the login form's explicit opt-out state across
-   browser restarts. A GitHub login reads it to decide whether its session
-   cookie outlives the browser.
+   browser restarts. A GitHub login reads it to decide how long it lasts and
+   whether its session cookie outlives the browser.
 - `master_only` is mirrored by the shared checkbox-cookie handler in
    `static/js/application.js` using `data-ui-cookie-*` attributes from
    `nns_content_fragment.html.j2`. The `/nns` form also submits an explicit
@@ -658,7 +658,7 @@ page metadata.
 | Pathway | Proves | Opens | Lasts | Ends early with |
 |---------|--------|-------|-------|-----------------|
 | Password, on `/login` | the password | page routes and `/api`, with all the user's rights | 400 days with Remember me, 30 without | a password change |
-| [GitHub](#github-login), on `/login` | the linked GitHub account | the same | 30 days | a password change, the end of the link, a new client secret |
+| [GitHub](#github-login), on `/login` | the linked GitHub account | the same | 400 days with Remember me, 30 without | a password change, the end of the link, a new client secret |
 | [API token](#api-tokens) | the token | `/api` and `/mcp`, by its scope | the lifetime chosen for it | a password change, a block, a revocation |
 | Password in the request body | the password | the worker endpoints | one request | -- |
 
@@ -717,7 +717,7 @@ GitHub account is [linked](#github-account) to, and creates no user.
    the user.
 4. On success, `start_session()` replaces the anonymous session, and the
    browser goes to the `next` path. The Remember me choice of the login page
-   decides whether the cookie outlives the browser.
+   decides how long the login lasts and whether the cookie outlives the browser.
 
 A GitHub account linked to no user returns to the login page, whose password
 login then opens `/user`, where the account can be linked. Failed passwords
