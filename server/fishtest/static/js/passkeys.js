@@ -4,6 +4,7 @@
   // Browsers without these functions keep the forms hidden.
   const supported =
     window.PublicKeyCredential?.parseCreationOptionsFromJSON &&
+    window.PublicKeyCredential.parseRequestOptionsFromJSON &&
     window.PublicKeyCredential.prototype.toJSON;
   if (!supported) {
     return;
@@ -31,16 +32,25 @@
     }
   }
 
+  function askDevice(use, options) {
+    return use === "add"
+      ? navigator.credentials.create({
+          publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
+        })
+      : navigator.credentials.get({
+          publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
+        });
+  }
+
   async function answer(form) {
-    const options = await readOptions(form.dataset.passkey);
+    const use = form.dataset.passkey;
+    const options = await readOptions(use);
     if (!options) {
       // The login or the confirmation is over, and the page says what to do.
       window.location.reload();
       return;
     }
-    const credential = await navigator.credentials.create({
-      publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
-    });
+    const credential = await askDevice(use, options);
     form.elements.passkey_answer.value = JSON.stringify(credential.toJSON());
     form.submit();
   }

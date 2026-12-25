@@ -8,7 +8,13 @@ from passkey_device import Device
 from test_confirmation import CONFIRM_FIRST, ConfirmationTestCase
 
 from fishtest import passkeys
-from fishtest.http.cookie_session import CONFIRMED_AT_KEY
+from fishtest.http.cookie_session import (
+    AUTHENTICATED_AT_KEY,
+    CONFIRMED_AT_KEY,
+    GITHUB_STAMP_KEY,
+    PASSKEY_STAMP_KEY,
+)
+from fishtest.http.settings import SESSION_REMEMBER_ME_MAX_AGE_SECONDS
 from fishtest.passkeys import PasskeySite
 
 SITE = PasskeySite("testserver", "https://testserver")
@@ -191,3 +197,228 @@ class TestAccountPage(PasskeyPageTestCase):
         session = self.session()
         self.assertEqual(len(session["github_flows"]), 3)
         self.assertIn(passkeys.CHALLENGE_KEY, session)
+
+
+class TestLogin(PasskeyPageTestCase):
+    def setUp(self):
+        super().setUp()
+        self.passkey = self.add()
+        self.visitor = self.new_client()
+
+    def answer(self, client=None, device=None, **cheat):
+        options = self.options("login", client or self.visitor)
+        return (device or self.device).get(options, SITE.origin, **cheat)
+
+    def log_in(self, client=None, url="/login", **form):
+        client = client or self.visitor
+        answer = form.pop("passkey_answer", None) or self.answer(client)
+        return self.post(url, client, passkey_answer=answer, **form)
+
+    def user_of(self, client):
+        """Return who the page of the account shows to a client, or None."""
+        response = client.get("/user")
+        self.assertIn(response.status_code, (200, 302))
+        return self.session(client).get("user")
+
+    def assert_refused(self, response, client=None):
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("The passkey was not accepted.", response.text)
+        self.assertIsNone(self.user_of(client or self.visitor))
+
+    def replay(self, session):
+        client = self.new_client()
+        test_support.set_session(client, session)
+        return self.user_of(client)
+
+    def test_log_in(self):
+        self.assertIn('data-passkey="login"', self.page("/login", self.visitor))
+        with mock.patch("builtins.print") as log:
+            response = self.log_in()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], "/")
+        self.assertEqual(self.user_of(self.visitor), self.username)
+        text = str(log.call_args_list)
+        self.assertIn(f"Login of user: {self.username}, method: passkey", text)
+        self.assertIn("Last used: ", self.page())
+
+    def test_the_session_is_new_and_a_confirmation(self):
+        self.page("/login", self.visitor)
+        before = self.session(self.visitor)
+        self.log_in()
+        session = self.session(self.visitor)
+        self.assertNotIn(passkeys.CHALLENGE_KEY, session)
+        self.assertNotIn(self.passkey["_id"], json.dumps(session))
+        page = self.page(client=self.visitor)
+        self.assertIn('id="api_token_form"', page)
+        after = self.session(self.visitor)
+        self.assertNotEqual(after["csrf_token"], before["csrf_token"])
+
+    def test_the_login_leads_to_the_page_asked_for(self):
+        for page, location in (
+            ("/tests/run", "/tests/run"),
+            ("https://evil.example/", "/"),
+        ):
+            with self.subTest(page=page):
+                client = self.new_client()
+                response = self.log_in(client, url=f"/login?next={page}")
+                self.assertEqual(response.headers["location"], location)
+
+    def test_remember_me_of_the_login_page(self):
+        for choice, lifetime in (("1", SESSION_REMEMBER_ME_MAX_AGE_SECONDS), ("0", 0)):
+            with self.subTest(choice=choice):
+                client = self.new_client()
+                client.cookies.set("login_remember_me", choice)
+                cookie = self.log_in(client).headers["set-cookie"]
+                self.assertEqual(f"Max-Age={lifetime}" in cookie, bool(lifetime))
+                self.assertEqual("Max-Age" in cookie, bool(lifetime))
+
+    def test_an_answer_that_proves_nothing(self):
+        for cheat in (
+            {"verified": False},
+            {"signed_by": Device.new_key("ES256")},
+            {"rp_id": "evil.example"},
+            {"crossOrigin": True},
+        ):
+            with self.subTest(cheat=cheat):
+                answer = self.answer(**cheat)
+                self.assert_refused(self.log_in(passkey_answer=answer))
+        for answer in ("x", "{}", "[]"):
+            with self.subTest(answer=answer):
+                self.options("login", self.visitor)
+                self.assert_refused(self.log_in(passkey_answer=answer))
+
+    def test_an_answer_is_used_once(self):
+        answer = self.answer()
+        copy = self.new_client()
+        test_support.set_session(copy, self.session(self.visitor))
+        self.assertEqual(self.log_in(passkey_answer=answer).status_code, 302)
+        with mock.patch("builtins.print") as log:
+            self.assert_refused(self.log_in(copy, passkey_answer=answer), copy)
+        self.assertIn("(passkey: used-challenge)", str(log.call_args_list))
+
+    def test_a_challenge_for_something_else(self):
+        # The page of a logged-in user gives one to add a passkey.
+        challenge = json.loads(self.options("add"))["challenge"]
+        test_support.set_session(
+            self.visitor,
+            {passkeys.CHALLENGE_KEY: self.session()[passkeys.CHALLENGE_KEY]},
+        )
+        options = json.dumps({"rpId": SITE.rp_id, "challenge": challenge})
+        answer = self.device.get(options, SITE.origin)
+        self.assert_refused(self.log_in(passkey_answer=answer))
+
+    def test_a_refusal_is_logged_without_the_answer(self):
+        answer = self.answer(signed_by=Device.new_key("ES256"))
+        challenge = self.session(self.visitor)[passkeys.CHALLENGE_KEY]["challenge"]
+        with mock.patch("builtins.print") as log:
+            self.log_in(passkey_answer=answer)
+        text = str(log.call_args_list)
+        self.assertIn("Login failed (passkey: InvalidAuthentication", text)
+        self.assertIn("from: testclient", text)
+        for secret in (challenge, *json.loads(answer)["response"].values()):
+            self.assertNotIn(secret, text)
+
+    def test_it_refuses_the_users_the_other_logins_refuse(self):
+        for field, message in (
+            ("blocked", "Your account is blocked."),
+            ("pending", "Your account is pending approval."),
+        ):
+            with self.subTest(field=field):
+                self.set_user(**{field: True})
+                self.assertIn(message, self.log_in().text)
+                self.assertIsNone(self.user_of(self.visitor))
+                self.set_user(**{field: False})
+
+    def set_user(self, **fields):
+        self.userdb.users.update_one({"username": self.username}, {"$set": fields})
+        self.userdb.clear_cache()
+
+    def test_the_end_of_the_passkey_ends_its_sessions(self):
+        self.log_in()
+        session = self.session(self.visitor)
+        other = self.add(Device(), name="Another")
+        self.userdb.remove_passkey(self.username, other["_id"])
+        self.assertEqual(self.replay(session), self.username)
+        self.userdb.remove_passkey(self.username, self.passkey["_id"])
+        self.assertIsNone(self.replay(session))
+        self.add(Device())
+        self.assertIsNone(self.replay(session))
+        # The session of the password goes on.
+        self.assertEqual(self.user_of(self.client), self.username)
+
+    def test_a_forged_stamp(self):
+        self.log_in()
+        session = self.session(self.visitor)
+        other = self.make_other()
+        self.assertEqual(self.replay(session), self.username)
+        for stamp in ("", "0" * 64, None, 1, "é"):
+            with self.subTest(stamp=stamp):
+                forged = {**session, PASSKEY_STAMP_KEY: stamp}
+                self.assertIsNone(self.replay(forged))
+        stamp = session[PASSKEY_STAMP_KEY]
+        self.assertIsNone(
+            self.replay({**self.session(other), PASSKEY_STAMP_KEY: stamp})
+        )
+
+    def test_a_session_too_large_keeps_its_stamp(self):
+        self.log_in()
+        session = self.session(self.visitor)
+        test_support.set_session(self.visitor, {**session, "junk": "x" * 5000})
+        self.visitor.get("/rate_limits")
+        shrunk = self.session(self.visitor)
+        self.assertNotIn("junk", shrunk)
+        self.assertEqual(shrunk[PASSKEY_STAMP_KEY], session[PASSKEY_STAMP_KEY])
+
+    def test_a_password_change_ends_them_but_the_one_that_made_it(self):
+        self.log_in()
+        session = self.session(self.visitor)
+        self.post(
+            "/user",
+            self.visitor,
+            user=self.username,
+            old_password=self.password,
+            password=self.new_password,
+            password2=self.new_password,
+        )
+        self.assertEqual(self.user_of(self.visitor), self.username)
+        self.assertNotIn(PASSKEY_STAMP_KEY, self.session(self.visitor))
+        self.assertIsNone(self.replay(session))
+
+    def test_it_lasts_as_long_as_the_other_logins(self):
+        self.log_in()
+        session = self.session(self.visitor)
+        old = session[AUTHENTICATED_AT_KEY] - SESSION_REMEMBER_ME_MAX_AGE_SECONDS
+        fresh = {**session, AUTHENTICATED_AT_KEY: old + 60}
+        self.assertEqual(self.replay(fresh), self.username)
+        self.assertIsNone(self.replay({**session, AUTHENTICATED_AT_KEY: old}))
+
+    def test_it_needs_no_github(self):
+        self.link()
+        with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
+            self.log_in()
+            self.assertEqual(self.user_of(self.visitor), self.username)
+        self.assertNotIn(GITHUB_STAMP_KEY, self.session(self.visitor))
+
+    def test_a_user_who_is_logged_in_goes_home(self):
+        response = self.post("/login", self.client, passkey_answer="x")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.user_of(self.client), self.username)
+
+    def test_the_page_needs_the_csrf_token(self):
+        answer = self.answer()
+        response = self.visitor.post("/login", data={"passkey_answer": answer})
+        self.assertEqual(response.status_code, 403)
+
+    def test_a_site_without_passkeys_has_no_button(self):
+        answer = self.answer()
+        with mock.patch.object(passkeys, "public_url", return_value=None):
+            self.assertNotIn("passkey_login_form", self.page("/login", self.visitor))
+            response = self.log_in(passkey_answer=answer)
+            self.assertEqual(response.status_code, 404)
+
+    def test_the_options_tell_a_stranger_nothing(self):
+        first = json.loads(self.options("login", self.visitor))
+        self.userdb.passkeys.delete_many({})
+        second = json.loads(self.options("login", self.visitor))
+        self.assertEqual({**first, "challenge": 0}, {**second, "challenge": 0})
+        self.assertNotIn(self.passkey["_id"], json.dumps(first))

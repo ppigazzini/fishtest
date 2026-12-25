@@ -87,6 +87,7 @@ from it with HMAC-SHA256, so what one key signs is valid for no other use:
 | `fishtest session cookie` | HMAC-SHA256 of the session cookie |
 | `fishtest password stamp` | HMAC-SHA256 of the username and password a login stamps on its session |
 | `fishtest GitHub stamp` | HMAC-SHA256 of the link id and client secret a GitHub login stamps on its session |
+| `fishtest passkey stamp` | HMAC-SHA256 of the passkey id a passkey login stamps on its session |
 
 One key has another source. The random `link_id` of each GitHub link keys the
 HMAC-SHA256 of the username and password in its `password_bind`, which ends the
