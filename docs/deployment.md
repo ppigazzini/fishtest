@@ -648,7 +648,8 @@ server {
     include              /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam          /etc/letsencrypt/ssl-dhparams.pem;
 
-    # Security headers
+    # Security headers. The app sends Cross-Origin-Opener-Policy itself on the
+    # pages of a login: browsers ignore the header when it comes twice.
     add_header Strict-Transport-Security  "max-age=63072000; includeSubDomains; preload" always;
     add_header X-Content-Type-Options     "nosniff" always;
     add_header X-Frame-Options            "SAMEORIGIN" always;

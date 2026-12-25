@@ -352,6 +352,15 @@ def _append_no_store_headers(request: Any) -> None:  # noqa: ANN401
     )
 
 
+def _append_opener_policy_header(request: Any) -> None:  # noqa: ANN401
+    """Take the window of the page away from a site that opened it.
+
+    Such a site could replace GitHub's page, which follows, with the one that
+    authorizes an app of its own.
+    """
+    request.response_headerlist.append(("Cross-Origin-Opener-Policy", "same-origin"))
+
+
 def _form_string_value(form: Any, key: str) -> str:  # noqa: ANN401
     value = form.get(key)
     return value if isinstance(value, str) else ""
