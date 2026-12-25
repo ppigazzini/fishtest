@@ -12,6 +12,8 @@ PASSKEYS_MAX = 10
 PASSKEY_NAME_MAX_LENGTH = 50
 # A passkey signs far fewer challenges than this while one is valid.
 PASSKEY_CHALLENGES_KEPT = 32
+# The most NIST SP 800-63B-4, section 4.2.1.2, gives a code sent by mail.
+APPROVER_RECOVERY_CODE_HOURS = 24
 
 VALID_USERNAME_PATTERN = "[A-Za-z0-9]{2,}"
 

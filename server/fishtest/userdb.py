@@ -19,6 +19,7 @@ import fishtest.github_api as gh
 from fishtest import passkeys
 from fishtest.constants import (
     API_TOKEN_SCOPES,
+    APPROVER_RECOVERY_CODE_HOURS,
     PASSKEY_CHALLENGES_KEPT,
     PASSKEYS_MAX,
 )
@@ -410,6 +411,9 @@ class UserDb:
         record = user and self.recovery_codes.find_one({"_id": user["_id"]})
         if not record:
             return None
+        if "expires_at" in record and datetime.now(UTC) >= record["expires_at"]:
+            self.remove_recovery_code(username, "expired")
+            return None
         bind = _password_bind(
             bytes.fromhex(record["code_hash"]), username, user.get("password", "")
         )
@@ -418,13 +422,15 @@ class UserDb:
             return None
         return record
 
-    def create_recovery_code(self, username):
+    def create_recovery_code(self, username, *, approver=None):
         """Replace the recovery code of a user and return the new one.
 
-        Only the hash is stored, so this is the only time the code exists.
+        Only the hash is stored, so this is the only time the code exists. An
+        `approver` lets another user back in with one that ends soon, and gets None
+        for a user who is blocked, pending or an approver too.
         """
         user = self._login_state(username)
-        if user is None:
+        if user is None or (approver and not self.can_be_let_in(user)):
             return None
         code = _new_recovery_code()
         code_hash = _hash_recovery_code(code)
@@ -436,10 +442,23 @@ class UserDb:
             ),
             "created_at": datetime.now(UTC),
         }
+        if approver:
+            lifetime = timedelta(hours=APPROVER_RECOVERY_CODE_HOURS)
+            record["expires_at"] = record["created_at"] + lifetime
         recovery_code_schema.validate(record)
         self.recovery_codes.replace_one({"_id": user["_id"]}, record, upsert=True)
-        print(f"Recovery code created for user: {username}", flush=True)
+        by = f", by: {approver}" if approver else ""
+        print(f"Recovery code created for user: {username}{by}", flush=True)
         return code
+
+    @staticmethod
+    def can_be_let_in(user):
+        """Report whether an approver may create a recovery code for this user.
+
+        One approver alone, or a copy of the approver's session, takes over no
+        account that approves runs.
+        """
+        return _is_active(user) and "group:approvers" not in user.get("groups", [])
 
     def remove_recovery_code(self, username, reason):
         """Remove the recovery code of a user, and report whether there was one."""

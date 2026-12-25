@@ -495,6 +495,8 @@ recovery_code_schema = Validator(
         "code_hash": Annotated[str, Regex(r"[0-9a-f]{64}")],
         "password_bind": Annotated[str, Regex(r"[0-9a-f]{64}")],
         "created_at": datetime_utc,
+        # Of a code an approver made, for the user to come back with.
+        "expires_at?": datetime_utc,
     }
 )
 
@@ -727,7 +729,7 @@ action_branches = (
         "action": "accept_user",
         "username": action_username,
         "user": str,
-        "message": "accepted",
+        "message": Literal["accepted", "recovery code created"],
     },
     {
         "_id": ObjectId,

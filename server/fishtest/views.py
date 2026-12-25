@@ -33,7 +33,11 @@ from valgebra import ValidationError
 import fishtest.github_api as gh
 import fishtest.stats.stat_util
 from fishtest import github_login, passkeys
-from fishtest.constants import API_TOKEN_SCOPES, PASSKEY_NAME_MAX_LENGTH
+from fishtest.constants import (
+    API_TOKEN_SCOPES,
+    APPROVER_RECOVERY_CODE_HOURS,
+    PASSKEY_NAME_MAX_LENGTH,
+)
 from fishtest.http.boundary import (
     build_template_context,
     commit_session_response,
@@ -2493,6 +2497,15 @@ def _github_opens(request: _ViewContext, username: str) -> bool:
     return app is not None and request.userdb.github_link(username) is not None
 
 
+def _saved_recovery_code(
+    request: _ViewContext,
+    username: str,
+) -> dict[str, Any] | None:
+    """Return the code the user keeps, and not the one of an approver, which ends."""
+    record = request.userdb.recovery_code(username)
+    return None if record is None or "expires_at" in record else record
+
+
 def _is_only_login(
     request: _ViewContext,
     user_data: dict[str, Any],
@@ -2505,7 +2518,7 @@ def _is_only_login(
     if (
         "password" in user_data
         or (not github and _github_opens(request, username))
-        or request.userdb.recovery_code(username)
+        or _saved_recovery_code(request, username)
     ):
         return False
     held = _passkey_rows(request, username) or []
@@ -2678,8 +2691,17 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         return _apply_passkey_form(request, user_data, userid)
     new_api_token = None
     new_recovery_code = None
-    if profile and "recovery_code" in request.POST:
-        new_recovery_code = request.userdb.create_recovery_code(user_name)
+    if "recovery_code" in request.POST:
+        new_recovery_code = request.userdb.create_recovery_code(
+            user_name,
+            approver=None if profile else userid,
+        )
+        if new_recovery_code and not profile:
+            request.actiondb.accept_user(
+                username=userid,
+                user=user_name,
+                message="recovery code created",
+            )
     elif profile and "api_token" in request.POST:
         new_api_token = _apply_api_token_form(request, user_data)
     elif _form_string_value(request.POST, "api_token") == "revoke":
@@ -2853,7 +2875,9 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
         "github": _github_section(request, user_data, profile=profile),
-        "recovery_code": request.userdb.recovery_code(user_name) if profile else None,
+        "recovery_code": _saved_recovery_code(request, user_name) if profile else None,
+        "can_be_let_in": not profile and request.userdb.can_be_let_in(user_data),
+        "approver_recovery_code_hours": APPROVER_RECOVERY_CODE_HOURS,
         "new_recovery_code": new_recovery_code,
         "passkeys": passkey_rows,
         "passkey_is_only_login": bool(passkey_rows)
