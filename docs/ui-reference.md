@@ -412,8 +412,7 @@ A login lasts 400 days with Remember me (`SESSION_REMEMBER_ME_MAX_AGE_SECONDS`)
 and 30 days without (`SESSION_MAX_AGE_SECONDS`), counted from the login. Using
 the session does not extend it. The server checks the lifetime on every request,
 and the `Max-Age` of a Remember me cookie is the time left. A session with no
-`authenticated_at` counts from its `created_at`, and one with neither counts as
-logged out.
+`authenticated_at` counts as logged out.
 
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
 2.1.3, recommends a login of 30 days or less, and requires no end for

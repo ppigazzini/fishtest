@@ -142,22 +142,10 @@ def session_matches_github_link(
     )
 
 
-def _login_time(session_data: Mapping[str, object]) -> int | None:
-    """Return when the session's user logged in, as an epoch time.
-
-    A session that does not say is measured from its creation, which comes
-    before its login.
-    """
+def _login_time(session_data: Mapping[str, object]) -> int:
+    """Return when the session's user logged in as an epoch time, or 0."""
     login_time = session_data.get(AUTHENTICATED_AT_KEY)
-    if isinstance(login_time, int):
-        return login_time
-    created_at = session_data.get("created_at")
-    if not isinstance(created_at, str):
-        return None
-    try:
-        return int(datetime.fromisoformat(created_at).timestamp())
-    except ValueError:
-        return None
+    return login_time if isinstance(login_time, int) else 0
 
 
 def github_notices_since(session_data: Mapping[str, object]) -> datetime:
@@ -169,7 +157,7 @@ def github_notices_since(session_data: Mapping[str, object]) -> datetime:
     seen = session_data.get(GITHUB_NOTICES_SEEN_KEY)
     if isinstance(seen, int):
         return _EPOCH + timedelta(milliseconds=seen)
-    login_time = _login_time(session_data) or 0
+    login_time = _login_time(session_data)
     return _EPOCH + timedelta(seconds=login_time, days=-GITHUB_NOTICE_DAYS)
 
 
@@ -195,14 +183,11 @@ def session_seconds_left(session_data: Mapping[str, object]) -> int:
     The settings hold the lifetimes and not the cookie, so a shorter setting
     ends the sessions that exist too.
     """
-    login_time = _login_time(session_data)
-    if login_time is None:
-        return 0
     lifetime = SESSION_MAX_AGE_SECONDS
     remembered = session_data.get("remember_max_age")
     if isinstance(remembered, int):
         lifetime = min(remembered, SESSION_REMEMBER_ME_MAX_AGE_SECONDS)
-    return max(0, login_time + lifetime - int(time.time()))
+    return max(0, _login_time(session_data) + lifetime - int(time.time()))
 
 
 def _utc_now_iso() -> str:
