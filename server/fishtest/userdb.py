@@ -326,8 +326,7 @@ class UserDb:
         user = self._github_link_user(link)
         if user is None:
             return _login_error(
-                f"No user is linked to the GitHub account {account.login}. "
-                "Log in with your password to link it, or register.",
+                f"No user is linked to the GitHub account {account.login}.",
                 "unlinked",
                 "Login rejected (GitHub account without a user): "
                 f"id: {account.id}, login: {account.login}, from: {address}",

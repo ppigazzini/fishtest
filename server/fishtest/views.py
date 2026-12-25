@@ -2232,18 +2232,16 @@ def _github_log_in(
     """Log in the user the GitHub account is linked to."""
     token = request.userdb.authenticate_github(account, request.remote_addr)
     if "error" in token:
-        unlinked = token["error_code"] == "unlinked"
-        if unlinked and next_page == _SIGNUP_PATH:
+        if token["error_code"] == "unlinked":
             # The form names the account, and links it when it creates the user.
             request.session.data[_GITHUB_PENDING_KEY] = (
                 request.userdb.propose_github_link(None, account)
             )
             return RedirectResponse(url=_SIGNUP_PATH, status_code=303)
-        # The password login then leads to the page that links the account.
         return _github_refused(
             request,
             _login_error_message(token),
-            next_page="/user" if unlinked else next_page,
+            next_page=next_page,
         )
     # The choice of the login page. Without Remember me the cookie ends with the
     # browser's session.
