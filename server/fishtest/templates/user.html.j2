@@ -501,10 +501,11 @@
     <h4>API tokens</h4>
     {% if profile %}
       <p>
-        Scripts send a token in an <code>Authorization: Bearer</code> header. A
-        <code>read</code> token reads what needs a login; a <code>write</code>
-        token also changes data, such as uploading a net, and runs a worker, which
-        takes it in place of the password.
+        A <code>worker</code> token runs workers, which take it in place of the
+        password. It opens nothing else and has no end. Scripts send the other
+        tokens in an <code>Authorization: Bearer</code> header: a <code>read</code>
+        token reads what needs a login, and a <code>write</code> token also changes
+        data, such as uploading a net.
         {% if api_tokens | selectattr("scope", "equalto", "admin") | list %}
           An <code>admin</code> token also makes the requests that need an
           approver.
@@ -527,7 +528,11 @@
           <code>{{ token.scope }}</code>:
           {% if token.created %}
             Created: {{ token.created }}.
-            {{ 'Expired' if token.expired else 'Expires' }}: {{ token.expires }}.
+            {% if token.expires %}
+              {{ 'Expired' if token.expired else 'Expires' }}: {{ token.expires }}.
+            {% else %}
+              No end.
+            {% endif %}
             {% if token.last_used %}
               Last used: {{ token.last_used }}.
             {% else %}
@@ -558,7 +563,7 @@
               <option value="{{ days }}"{{ ' selected' if days == api_token_default_lifetime }}>{{ days }} days</option>
             {% endfor %}
           </select>
-          <label for="api_token_lifetime">Lifetime of a new token</label>
+          <label for="api_token_lifetime">Lifetime (a worker token has no end)</label>
         </div>
         <div class="d-flex gap-2">
           <button name="api_token" value="create" type="submit" class="btn btn-primary flex-fill">

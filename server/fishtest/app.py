@@ -32,6 +32,7 @@ from valgebra import ValidationError
 import fishtest.github_api as gh
 from fishtest import schemas
 from fishtest.api import router as api_router
+from fishtest.constants import WORKER_SCOPE
 from fishtest.http.cookie_session import (
     DEFAULT_SAMESITE,
     session_secret_key,
@@ -273,9 +274,11 @@ def create_app() -> FastAPI:
 
         def token_user(token: str) -> str | None:
             # The run database opens in the lifespan, after the route is built.
-            # Every scope reads, so a token of any scope serves.
+            # Every scope reads but the one of a worker.
             grant = app.state.rundb.userdb.api_token_grant(token)
-            return grant.username if grant else None
+            if grant is None or grant.scope == WORKER_SCOPE:
+                return None
+            return grant.username
 
         mcp_route = streamable_http_route(
             mcp_server,

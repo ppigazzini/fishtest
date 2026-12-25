@@ -37,6 +37,7 @@ from fishtest.constants import (
     API_TOKEN_SCOPES,
     APPROVER_RECOVERY_CODE_HOURS,
     PASSKEY_NAME_MAX_LENGTH,
+    WORKER_SCOPE,
 )
 from fishtest.http.boundary import (
     build_template_context,
@@ -2089,7 +2090,7 @@ def _apply_api_token_form(
         lifetime_days = lifetimes.get(
             _form_string_value(request.POST, "api_token_lifetime"),
         )
-        if lifetime_days is None:
+        if lifetime_days is None and scope != WORKER_SCOPE:
             request.session.flash("Choose a token lifetime", "error")
             return None
         token = request.userdb.create_api_token(
@@ -2225,12 +2226,13 @@ def _api_token_rows(
             rows.append({"scope": scope, "created": None})
             continue
         last_used = record.get("last_used_at")
+        expires_at = record.get("expires_at")
         rows.append(
             {
                 "scope": scope,
                 "created": format_date(record["created_at"]),
-                "expires": format_date(record["expires_at"]),
-                "expired": now >= record["expires_at"],
+                "expires": format_date(expires_at) if expires_at else None,
+                "expired": expires_at is not None and now >= expires_at,
                 "last_used": format_date(last_used) if last_used else None,
             },
         )

@@ -668,7 +668,7 @@ page metadata.
 | Password, on `/login` | the password | page routes and `/api`, with all the user's rights | 400 days with Remember me, 30 without | a password change |
 | [GitHub](#github-login), on `/login` | the linked GitHub account | the same | 400 days with Remember me, 30 without | a password change, the end of the link, a new client secret |
 | [API token](#api-tokens) | the token | `/api` and `/mcp`, by its scope | the lifetime chosen for it | a password change, a block, a revocation |
-| Password in the request body | the password, or an API token of the `write` scope | the worker endpoints | one request | -- |
+| Password in the request body | the password, or an API token of the `worker` scope | the worker endpoints | one request | -- |
 
 Each pathway refuses a blocked and a pending user. An approver has the same
 rights after either login, so an approver's GitHub account needs the protection
@@ -810,13 +810,14 @@ user's page. Until then the login refuses the user.
 ### API tokens
 
 The `/user` page in profile mode creates, replaces, and revokes the user's API
-tokens, after a [confirmation](#confirmation-of-a-change). The form names the scope, `read` or `write`, or for an approver `admin`, and a
-new token lasts the lifetime chosen in it; a new token replaces the user's token
-of the same scope. The page shows, for each scope the user holds or may create,
-when the token was created, when it expires, and when it was last used, or that
-there is none. The response to a new token shows it once, with its scope,
-outside the flash messages, because the session cookie is signed and not
-encrypted. Page routes do not accept a token.
+tokens, after a [confirmation](#confirmation-of-a-change). The form names the
+scope, `worker`, `read` or `write`, or for an approver `admin`, and a new token
+lasts the lifetime chosen in it, but a `worker` token has no end; a new token
+replaces the user's token of the same scope. The page shows, for each scope the
+user holds or may create, when the token was created, when it expires, if it
+does, and when it was last used, or that there is none. The response to a new
+token shows it once, with its scope, outside the flash messages, because the
+session cookie is signed and not encrypted. Page routes do not accept a token.
 
 On another user's page an approver sees the same dates and a "Revoke tokens"
 button, which ends every token of the user, without a password and without a

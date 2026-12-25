@@ -2,11 +2,14 @@
 
 PASSWORD_MAX_LENGTH = 72
 
-# What an API token allows, lowest first: `read`, the API requests that need a
-# login; `write`, the requests that change data, such as a net upload; `admin`,
-# the requests that need an approver. A scope allows what every scope before it
-# allows. A token has one scope; a user holds at most one token of each.
-API_TOKEN_SCOPES = ("read", "write", "admin")
+# What an API token allows, lowest first: `worker`, the calls of a worker and no
+# others; `read`, the API requests that need a login; `write`, the requests that
+# change data, such as a net upload; `admin`, the requests that need an approver. A
+# scope allows what every scope before it allows, but `read` runs no worker. A token
+# has one scope; a user holds at most one token of each.
+API_TOKEN_SCOPES = ("worker", "read", "write", "admin")
+# It alone has no end: a machine keeps it, and it opens nothing of the account.
+WORKER_SCOPE = "worker"
 
 PASSKEYS_MAX = 10
 PASSKEY_NAME_MAX_LENGTH = 50

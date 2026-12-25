@@ -23,9 +23,9 @@ FISHTEST_INSECURE_DEV=1 MCP_PATH=/mcp uv run uvicorn fishtest.app:app --port 800
 Every request to the endpoint carries an API token, one the `/user` page
 creates for script clients (see [API tokens](api-reference.md#api-tokens)), in
 an `Authorization: Bearer` header. The endpoint accepts the tokens `/api`
-accepts and no others: a token that is unknown, expired or revoked, or whose
-user is blocked or pending, counts as none. The endpoint only reads, so a token
-of any scope serves, and a client needs no more than a `read` token.
+accepts for a login and no others: a token that is unknown, expired or revoked, or whose
+user is blocked or pending, counts as none, and so does a `worker` token. The
+endpoint only reads, so a client needs no more than a `read` token.
 
 | Request | Answer |
 |---------|--------|
