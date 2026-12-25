@@ -125,11 +125,6 @@ def create_github_pending_links_indexes():
     db["github_pending_links"].create_index("expires_at", expireAfterSeconds=0)
 
 
-def create_github_events_indexes():
-    db["github_events"].create_index([("user_id", ASCENDING), ("at", DESCENDING)])
-    db["github_events"].create_index("expires_at", expireAfterSeconds=0)
-
-
 def create_workers_indexes():
     db["workers"].create_index("worker_name", unique=True)
 
@@ -215,9 +210,6 @@ if __name__ == "__main__":
             if collection_name == "github_pending_links":
                 drop_indexes("github_pending_links")
                 create_github_pending_links_indexes()
-            if collection_name == "github_events":
-                drop_indexes("github_events")
-                create_github_events_indexes()
             if collection_name == "workers":
                 drop_indexes("workers")
                 create_workers_indexes()

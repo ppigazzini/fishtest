@@ -10,7 +10,7 @@ import zlib
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from pymongo import ASCENDING, DESCENDING
+from pymongo import ASCENDING
 from pymongo.errors import DuplicateKeyError
 from valgebra import ValidationError
 
@@ -26,13 +26,11 @@ from fishtest.http.cookie_session import (
 from fishtest.http.settings import (
     FAILED_LOGIN_BURST,
     FAILED_LOGIN_REFILL_S,
-    GITHUB_EVENTS_KEPT_DAYS,
     GITHUB_PENDING_LINK_MINUTES,
 )
 from fishtest.lru_cache import lru_cache
 from fishtest.schemas import (
     api_token_schema,
-    github_event_schema,
     github_link_schema,
     github_pending_link_schema,
     user_schema,
@@ -224,7 +222,6 @@ class UserDb:
         self.api_tokens = self.db["api_tokens"]
         self.github_links = self.db["github_links"]
         self.github_pending_links = self.db["github_pending_links"]
-        self.github_events = self.db["github_events"]
         self.top_month = self.db["top_month"]
 
     def clear_cache(self):
@@ -568,12 +565,9 @@ class UserDb:
             "linked_at": datetime.now(UTC),
         }
         github_link_schema.validate(link)
-        # The event first, so no link is made without a trace of it.
-        event = self._add_github_event(link, "linked")
         try:
             self.github_links.insert_one(link)
         except DuplicateKeyError:
-            self.github_events.delete_one({"_id": event})
             return "Not linked: another request was faster. Look at your account page."
         print(
             f"GitHub account linked to user: {username}, "
@@ -627,8 +621,7 @@ class UserDb:
     def remove_github_link(self, username, kind, *, removed_by=None):
         """Remove the GitHub link of a user, and report whether there was one.
 
-        `kind` names the reason in the event the user sees, and `removed_by` an
-        approver in the server log.
+        The server log names the reason, `kind`, and the approver, `removed_by`.
         """
         user = self._login_state(username)
         if user is None:
@@ -641,7 +634,6 @@ class UserDb:
             ).deleted_count:
                 continue
             removed = True
-            self._add_github_event(link, kind)
             by = f", by: {removed_by}" if removed_by else ""
             print(
                 f"GitHub account unlinked from user: {username}, "
@@ -649,30 +641,6 @@ class UserDb:
                 flush=True,
             )
         return removed
-
-    def _add_github_event(self, link, kind):
-        now = datetime.now(UTC)
-        event = {
-            "user_id": link["user_id"],
-            "kind": kind,
-            "github_id": link["_id"],
-            "login": link["login"],
-            "at": now,
-            "expires_at": now + timedelta(days=GITHUB_EVENTS_KEPT_DAYS),
-        }
-        github_event_schema.validate(event)
-        return self.github_events.insert_one(event).inserted_id
-
-    def get_github_events(self, username):
-        """Return the changes of the user's GitHub link, the newest first."""
-        user = self.get_user(username)
-        if user is None:
-            return []
-        return list(
-            self.github_events.find(
-                {"user_id": user["_id"]}, sort=[("at", DESCENDING)], limit=20
-            ),
-        )
 
     def get_users(self):
         return self.users.find(sort=[("_id", ASCENDING)])
@@ -777,11 +745,7 @@ class UserDb:
 
     def forget_github(self, user):
         """Delete what is kept of the GitHub account of a user who is removed."""
-        for collection in (
-            self.github_links,
-            self.github_pending_links,
-            self.github_events,
-        ):
+        for collection in (self.github_links, self.github_pending_links):
             collection.delete_many({"user_id": user["_id"]})
 
     def remove_user(self, user, rejector):

@@ -464,20 +464,6 @@ github_pending_link_schema = Validator(
     }
 )
 
-GITHUB_EVENT_KINDS = ("linked", "unlinked", "removed", "password_changed")
-
-github_event_schema = Validator(
-    {
-        "_id?": ObjectId,
-        "user_id": ObjectId,
-        "kind": Literal[GITHUB_EVENT_KINDS],
-        "github_id": github_id,
-        "login": github_login,
-        "at": datetime_utc,
-        "expires_at": datetime_utc,
-    }
-)
-
 kvstore_schema = Validator(
     {
         "_id": str,
