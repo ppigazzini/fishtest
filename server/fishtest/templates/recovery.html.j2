@@ -1,0 +1,41 @@
+{% extends "base.html.j2" %}
+
+{% block title %}Recovery code | Stockfish Testing{% endblock %}
+
+{% block body %}
+<div class="col-limited-size">
+  <header class="text-md-center py-2">
+    <h2>Login with a recovery code</h2>
+  </header>
+
+  <form id="recovery_form" action="/login/recovery" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-floating mb-3">
+      <input
+        class="form-control"
+        id="username"
+        name="username"
+        placeholder="Username"
+        autocomplete="username"
+        required
+        autofocus
+      >
+      <label for="username">Username</label>
+    </div>
+    <div class="form-floating mb-3">
+      <input
+        class="form-control font-monospace"
+        id="recovery_code"
+        name="recovery_code"
+        placeholder="Recovery code"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        required
+      >
+      <label for="recovery_code">Recovery code</label>
+    </div>
+    <button type="submit" class="btn btn-primary w-100">Login</button>
+  </form>
+</div>
+{% endblock %}

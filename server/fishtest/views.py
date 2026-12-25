@@ -70,6 +70,7 @@ from fishtest.http.settings import (
     API_TOKEN_DEFAULT_LIFETIME_DAYS,
     API_TOKEN_LIFETIMES_DAYS,
     CAPTCHA_SECRET,
+    CONFIRMATION_SECONDS,
     CONTRIBUTORS_MAX_ALL,
     CONTRIBUTORS_PAGE_SIZE,
     FINISHED_FILTER_MAX_COUNT_ANON,
@@ -934,6 +935,40 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
         "remember_me_checked": remember_me_checked,
         "remember_me_cookie_name": LOGIN_REMEMBER_ME_COOKIE_NAME,
     }
+
+
+def recovery_login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
+    """Log a user in, once, with the recovery code.
+
+    The login lasts as long as a confirmation: time to add another login.
+    """
+    _append_no_store_headers(request)
+    _append_opener_policy_header(request)
+    if request.authenticated_userid:
+        return home(request)
+    if request.method == "POST":
+        username = _form_string_value(request.POST, "username")
+        token = request.userdb.authenticate_recovery_code(
+            username,
+            _form_string_value(request.POST, "recovery_code"),
+            request.remote_addr,
+        )
+        if "error" not in token:
+            start_session(
+                request,
+                username,
+                token["password"],
+                max_age=CONFIRMATION_SECONDS,
+            )
+            request.userdb.log_login(username, "recovery code", request.remote_addr)
+            request.session.flash(
+                "Your recovery code is used up, and this login lasts one hour. Add a "
+                "passkey or a GitHub account, and create a new code.",
+                "warning",
+            )
+            return _to_profile(request)
+        request.session.flash(_login_error_message(token), "error")
+    return {}
 
 
 def _passkey_log_in(request: _ViewContext, *, remember_me: bool) -> bool:
@@ -2078,7 +2113,10 @@ def _changes_access(form: Mapping[str, Any], user_data: dict[str, Any]) -> bool:
     """
     email = _form_string_value(form, "email").strip() or user_data["email"]
     return (
-        any(change in form for change in ("api_token", "github", "passkey"))
+        any(
+            change in form
+            for change in ("api_token", "github", "passkey", "recovery_code")
+        )
         or email != user_data["email"]
     )
 
@@ -2443,7 +2481,11 @@ def _is_only_login(
 ) -> bool:
     """Report whether nothing but this GitHub link, or passkey, logs a user in."""
     username = user_data["username"]
-    if "password" in user_data or (not github and _github_opens(request, username)):
+    if (
+        "password" in user_data
+        or (not github and _github_opens(request, username))
+        or request.userdb.recovery_code(username)
+    ):
         return False
     held = _passkey_rows(request, username) or []
     return all(passkey["id"] == passkey_id for passkey in held)
@@ -2612,7 +2654,10 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     if profile and "passkey" in request.POST:
         return _apply_passkey_form(request, user_data, userid)
     new_api_token = None
-    if profile and "api_token" in request.POST:
+    new_recovery_code = None
+    if profile and "recovery_code" in request.POST:
+        new_recovery_code = request.userdb.create_recovery_code(user_name)
+    elif profile and "api_token" in request.POST:
         new_api_token = _apply_api_token_form(request, user_data)
     elif _form_string_value(request.POST, "api_token") == "revoke":
         # Another user's page: only an approver gets here, and ends every token.
@@ -2690,6 +2735,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 if request.userdb.revoke_api_token(user_name):
                     request.session.flash("API token revoked")
                 request.userdb.remove_github_link(user_name, "password_changed")
+                request.userdb.remove_recovery_code(user_name, "password_changed")
                 if request.userdb.remove_passkeys(user_name, "password_changed"):
                     request.session.flash("Passkeys removed")
                 # This browser stays logged in, and every other session ends.
@@ -2707,10 +2753,11 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 + " user "
                 + user_name,
             )
-            # Before the save, so a failed save leaves no token, no passkey and no
-            # GitHub link behind a block. An unblock revokes too: the user may have
+            # Before the save, so a failed save leaves no token and no login but the
+            # last behind a block. An unblock revokes too: the user may have
             # been blocked outside this form.
             request.userdb.revoke_api_token(user_name)
+            request.userdb.remove_recovery_code(user_name, "removed")
             if "password" in user_data or _github_opens(request, user_name):
                 request.userdb.remove_passkeys(user_name, "removed", removed_by=userid)
             if "password" in user_data:
@@ -2783,6 +2830,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
         "github": _github_section(request, user_data, profile=profile),
+        "recovery_code": request.userdb.recovery_code(user_name) if profile else None,
+        "new_recovery_code": new_recovery_code,
         "passkeys": passkey_rows,
         "passkey_is_only_login": bool(passkey_rows)
         and _is_only_login(request, user_data, passkey_id=passkey_rows[0]["id"]),
@@ -4815,6 +4864,16 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         {
             "renderer": "confirm.html.j2",
             "require_csrf": True,
+            "request_method": ("GET", "POST"),
+        },
+    ),
+    (
+        recovery_login,
+        "/login/recovery",
+        {
+            "renderer": "recovery.html.j2",
+            "require_csrf": True,
+            "anonymous_only": True,
             "request_method": ("GET", "POST"),
         },
     ),

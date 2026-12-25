@@ -271,6 +271,7 @@ The live template inventory contains **56** Jinja templates:
 | `contributors.html.j2` | Contributor leaderboard (all-time and monthly) |
 | `github_link.html.j2` | Confirms the link of a GitHub account |
 | `login.html.j2` | Login form |
+| `recovery.html.j2` | Login form for a recovery code |
 | `nn_upload.html.j2` | Neural network upload form |
 | `nns.html.j2` | Neural network listing with pagination |
 | `notfound.html.j2` | 404 error page |
@@ -953,6 +954,8 @@ Rendered structure:
 | `passkeys` | list of dict, or `None` to show no section: `id`, `name`, `synced` (bool), `created`, `last_used`, a string or `None` before the first use |
 | `passkey_is_only_login` | bool, whether nothing but the one passkey logs the user in |
 | `passkey_name_max_length` | int |
+| `recovery_code` | dict, the stored record with `created_at`, or `None` |
+| `new_recovery_code` | string, or `None` except in the response that created it |
 | `new_api_token` | string, or `None` except in the response that created it |
 | `new_api_token_scope` | string, the scope of `new_api_token`, or `None` without one |
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |

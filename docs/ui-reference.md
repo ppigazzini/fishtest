@@ -51,6 +51,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
 | `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link, and redirects |
 | `/login/confirm` | GET, POST | `confirm_identity` | `confirm.html.j2` | CSRF; takes a passkey or the password, or redirects to GitHub |
+| `/login/recovery` | GET, POST | `recovery_login` | `recovery.html.j2` | CSRF |
 | `/login/passkey/options` | POST | `passkey_options` | -- | CSRF; JSON for `static/js/passkeys.js` |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account the user confirms |
 | `/logout` | POST | `logout` | -- | CSRF |
@@ -684,6 +685,7 @@ These changes on `/user` need a confirmation within `CONFIRMATION_SECONDS`
 - a new email address
 - linking or unlinking a GitHub account
 - adding or removing a passkey
+- creating a recovery code
 
 A login is a confirmation. Until there is one, the page shows the email read-only
 and a button in place of each form. `POST /login/confirm` then takes one proof:
@@ -704,7 +706,8 @@ password, and can then unlink it.
 A change does not renew the confirmation. The tests repository needs none, since
 a test names its own repository. The form of a new password asks for the old one
 in its place, and a user with a linked GitHub account unlinks it first. The
-change of the password ends the tokens, the link and every other session.
+change of the password ends the tokens, the link, the passkeys, the recovery code
+and every other session.
 
 ### Login flow
 
@@ -762,7 +765,7 @@ to the password login and then to `/user`, where the account can be linked.
 Failed passwords count against no GitHub login. Every answer of the callback is
 a redirect to an address without the code of GitHub.
 
-`/login`, `/login/confirm`, `/signup`, `/user` and `/login/github/link` send
+`/login`, each page below it, `/signup` and `/user` send
 `Cross-Origin-Opener-Policy: same-origin`. A site that opened one of them in a
 window loses its hold on it, so it cannot replace GitHub's page with the one
 that authorizes an app of its own.
@@ -852,8 +855,8 @@ A link ends when:
   unblocks the user;
 - the user is removed.
 
-Without a password the user or an approver can end the link only when a passkey
-opens the account, and a block leaves it. A password written to the database ends
+Without a password the user or an approver can end the link only when a passkey or
+a recovery code opens the account, and a block leaves it. A password written to the database ends
 the link, and then opens the account.
 
 The end of a link ends every session a GitHub login made under it. The session
@@ -892,8 +895,9 @@ devices as "Synced". A browser without the functions of WebAuthn Level 3 shows n
 form to add one. An approver sees the passkeys of a user, and a block or an
 unblock removes them.
 
-The only login of a user stays. Without a password or a GitHub account that logs
-the user in, the last passkey cannot be removed, and a block leaves the passkeys.
+The only login of a user stays. Without a password, a recovery code or a GitHub
+account that logs the user in, the last passkey cannot be removed. A block leaves
+the passkeys of a user with neither a password nor such an account.
 
 "Login with a passkey" on `/login` asks for no username: the device shows the
 accounts it holds, and the signed answer names the user. The site refuses the
@@ -918,6 +922,27 @@ A passkey ends when the user removes it, when the password changes, on `/user` o
 by a write to the database, because whoever knew the old password could have
 added it, when an approver blocks or unblocks the user, and when the user is
 removed.
+
+### Recovery code
+
+A user who lost every other login gets in with the recovery code, on
+`/login/recovery`. `/user` offers one, after a
+[confirmation](#confirmation-of-a-change), to each user who has a passkey, a linked
+GitHub account or no password.
+
+| Rule | Value |
+|------|-------|
+| Code | 120 random bits as 24 characters, of which the database has the SHA-256 |
+| Number | one a user; a new one replaces it |
+| Use | once; it logs in for `CONFIRMATION_SECONDS`, to add another login |
+| Failure | counts as a [failed login](#login-flow) |
+
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
+3.1.2.2, asks for a salt and a slow hash only below 112 bits.
+
+The page shows the code once, when it is created. The code ends when it is used,
+when the password changes, on `/user` or by a write to the database, when an
+approver blocks or unblocks the user, and when the user is removed.
 
 ### Access control
 
