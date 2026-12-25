@@ -28,6 +28,56 @@
   </div>
 {% endmacro %}
 
+{% macro github_unlink(action, url, label, login, effects) %}
+  <button type="button" class="btn btn-danger w-100" data-bs-toggle="modal" data-bs-target="#github_unlink_modal">
+    {{ label }}
+  </button>
+  <div id="github_unlink_modal" class="modal fade" tabindex="-1" aria-labelledby="github_unlink_title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <form id="github_unlink_form" action="{{ url }}" method="POST" class="modal-content">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="modal-header">
+          <h5 id="github_unlink_title" class="modal-title">Unlink {{ login }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body" data-unlink-step>
+          <button type="button" class="btn btn-secondary w-100" data-unlink-next>
+            I want to unlink this GitHub account
+          </button>
+        </div>
+        <div class="modal-body d-none" data-unlink-step>
+          <ul>
+            {% for effect in effects %}
+              <li>{{ effect }}</li>
+            {% endfor %}
+          </ul>
+          <button type="button" class="btn btn-secondary w-100" data-unlink-next>
+            I have read and understand these effects
+          </button>
+        </div>
+        <div class="modal-body d-none" data-unlink-step>
+          <label for="github_unlink_login" class="form-label">
+            To confirm, type "<strong>{{ login }}</strong>" in the box below
+          </label>
+          <input
+            id="github_unlink_login"
+            name="github_login"
+            class="form-control mb-3"
+            data-login="{{ login }}"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          >
+          <button name="github" value="{{ action }}" type="submit" class="btn btn-danger w-100" disabled>
+            Unlink this GitHub account
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endmacro %}
+
 {% set username = user["username"] %}
 {% set tests_repo = user["tests_repo"] %}
 {% set email = user["email"] %}
@@ -274,12 +324,11 @@
       {% endif %}
       {% if github.link and "password" not in user %}
       {% elif profile and github.link %}
-        <form id="github_unlink_form" action="/user" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button name="github" value="unlink" type="submit" class="btn btn-danger w-100">
-            Unlink GitHub account
-          </button>
-        </form>
+        {{ github_unlink("unlink", "/user", "Unlink GitHub account", github.link.login, [
+          "You log in with your fishtest password, and no longer with GitHub.",
+          "Every session opened with GitHub ends, this one too if GitHub opened it.",
+          "Your API tokens keep working.",
+        ]) }}
       {% elif github.can_link %}
         <form id="github_link_form" action="/user" method="POST">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -288,12 +337,10 @@
           </button>
         </form>
       {% elif github.link %}
-        <form id="github_remove_form" action="{{ request.url }}" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button name="github" value="remove" type="submit" class="btn btn-danger w-100">
-            Remove GitHub link
-          </button>
-        </form>
+        {{ github_unlink("remove", request.url, "Remove GitHub link", github.link.login, [
+          username ~ " logs in with the fishtest password, and no longer with GitHub.",
+          "Every session that " ~ username ~ " opened with GitHub ends.",
+        ]) }}
       {% endif %}
     </section>
   {% endif %}
@@ -385,6 +432,7 @@
 </div>
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>
+<script src="{{ static_url('fishtest:static/js/github_unlink.js') }}"></script>
 {% if profile %}
   <script src="{{ static_url('fishtest:static/js/user_profile.js') }}"></script>
 {% endif %}

@@ -162,7 +162,8 @@ Current examples:
 
 - `contributors.html.j2` -> `static/js/contributors.js`
 - `tests.html.j2` -> `static/js/tests_homepage.js`
-- `user.html.j2` (profile mode) -> `static/js/user_profile.js`
+- `user.html.j2` -> `static/js/github_unlink.js`, and in profile mode
+  `static/js/user_profile.js`
 
 `tests_homepage.js` owns the homepage Workers panel cookie state and triggers
 an immediate `machines:load` refresh whenever Bootstrap reports that the panel

@@ -505,9 +505,9 @@ class TestLink(GitHubTestCase):
         self.assertEqual((link["_id"], link["login"]), (1, "octocat"))
         page = self.page()
         self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
-        self.assertEqual(page.count("octocat"), 1)
+        self.assertEqual(page.count("(id 1)"), 1)
         self.assertNotIn('type="password"', page)
-        self.post("/user", github="unlink")
+        self.post("/user", github="unlink", github_login="octocat")
         self.assertIn('id="password_form"', self.page())
 
     def test_nothing_else_of_github_is_kept(self):
@@ -740,7 +740,7 @@ class TestLink(GitHubTestCase):
             approver = self.make_other(approver=True)
             url = f"/user/{self.username}"
             self.assertIn("Remove GitHub link", self.page(url, approver))
-            self.post("/user", github="unlink", github_password=self.password)
+            self.post("/user", github="unlink", github_login="octocat")
             self.assertIsNone(self.stored())
             self.assertNotIn("github-account", self.page())
             self.assertNotIn("github-account", self.page(url, approver))
@@ -749,7 +749,12 @@ class TestLink(GitHubTestCase):
         self.link()
         approver = self.make_other(approver=True)
         with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
-            self.post(f"/user/{self.username}", approver, github="remove")
+            self.post(
+                f"/user/{self.username}",
+                approver,
+                github="remove",
+                github_login="octocat",
+            )
         self.assertIsNone(self.stored())
 
 
@@ -759,8 +764,22 @@ class TestUnlink(GitHubTestCase):
         self.link()
 
     def test_unlink(self):
-        self.post("/user", github="unlink")
+        self.post("/user", github="unlink", github_login="octocat")
         self.assertIsNone(self.stored())
+
+    def test_an_unlink_needs_the_typed_login(self):
+        approver = self.make_other(approver=True)
+        url = f"/user/{self.username}"
+        for client, path, action in (
+            (self.client, "/user", "unlink"),
+            (approver, url, "remove"),
+        ):
+            self.assertIn('data-login="octocat"', self.page(path, client))
+            for typed in ({}, {"github_login": ""}, {"github_login": "Octocat"}):
+                with self.subTest(action=action, typed=typed):
+                    self.post(path, client, github=action, **typed)
+                    self.assertIn("Not unlinked: type", self.page(path, client))
+                    self.assertIsNotNone(self.stored())
 
     def test_a_linked_user_types_no_password(self):
         page = self.page()
@@ -786,27 +805,29 @@ class TestUnlink(GitHubTestCase):
         self.assertIsNotNone(self.stored())
 
     def test_an_unlinked_user_types_the_password(self):
-        self.post("/user", github="unlink")
+        self.post("/user", github="unlink", github_login="octocat")
         self.post("/user", api_token="create", **TOKEN_FORM)
         self.assertEqual(self.userdb.get_api_tokens(self.username), {})
         self.assertIn('name="api_token_password"', self.page())
 
     def test_the_user_cannot_use_the_approvers_button(self):
         for url in ("/user", f"/user/{self.username}"):
-            self.post(url, github="remove")
+            self.post(url, github="remove", github_login="octocat")
         self.assertIsNotNone(self.stored())
         other = self.make_other()
-        self.post(f"/user/{self.username}", other, github="remove")
+        self.post(
+            f"/user/{self.username}", other, github="remove", github_login="octocat"
+        )
         self.assertIsNotNone(self.stored())
 
     def test_an_approver_removes_the_link(self):
         approver = self.make_other(approver=True)
         url = f"/user/{self.username}"
         self.assertIn("<strong>octocat</strong> (id 1)", self.page(url, approver))
-        self.post(url, approver, github="unlink")
+        self.post(url, approver, github="unlink", github_login="octocat")
         self.assertIsNotNone(self.stored())
         with mock.patch("builtins.print") as log:
-            self.post(url, approver, github="remove")
+            self.post(url, approver, github="remove", github_login="octocat")
         self.assertIn(f"by: {self.other}", str(log.call_args_list))
         self.assertIsNone(self.stored())
 
@@ -1111,8 +1132,8 @@ class TestLogin(GitHubTestCase):
         approver = self.make_other(approver=True)
         url = f"/user/{self.username}"
         for end in (
-            lambda: self.post("/user", github="unlink", github_password=self.password),
-            lambda: self.post(url, approver, github="remove"),
+            lambda: self.post("/user", github="unlink", github_login="octocat"),
+            lambda: self.post(url, approver, github="remove", github_login="octocat"),
             lambda: self.post(url, approver, user=self.username, blocked="1"),
         ):
             with self.subTest():
@@ -1157,7 +1178,7 @@ class TestLogin(GitHubTestCase):
 
     def test_an_unlink_ends_the_session_of_github_that_made_it(self):
         self.log_in()
-        self.post("/user", self.visitor, github="unlink")
+        self.post("/user", self.visitor, github="unlink", github_login="octocat")
         self.assertIsNone(self.stored())
         self.assert_ended()
         self.assert_open(self.client)
@@ -1537,8 +1558,8 @@ class TestUserWithoutPassword(SignupTestCase):
         approver = self.make_other(approver=True)
         url = f"/user/{self.signup_username}"
         self.assertNotIn("Remove GitHub link", self.page(url, approver))
-        self.post("/user", self.visitor, github="unlink")
-        self.post(url, approver, github="remove")
+        self.post("/user", self.visitor, github="unlink", github_login="octocat")
+        self.post(url, approver, github="remove", github_login="octocat")
         for blocked in ("1", "0"):
             self.post(url, approver, user=self.signup_username, blocked=blocked)
             self.assertEqual(self.visitor.get("/user").status_code, 302)

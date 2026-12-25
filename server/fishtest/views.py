@@ -2306,19 +2306,26 @@ def _apply_github_form(
     """Link or unlink a GitHub account.
 
     On another user's page only an approver gets here, and removes the link. The
-    link of a user without a password stays: no other login opens the account.
+    form that ends a link carries the login of the GitHub account, typed by hand.
+    The link of a user without a password stays: no other login opens the account.
     """
     action = _form_string_value(request.POST, "github")
     user_name = user_data["username"]
-    if action in {"remove", "unlink"} and "password" not in user_data:
-        request.session.flash("This account has no other login than GitHub.", "error")
-    elif user_name != userid:
-        if action == "remove":
-            request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
-    elif action == "link":
+    own_page = user_name == userid
+    if own_page and action == "link":
         return _start_github_link(request, userid)
-    elif action == "unlink":
-        request.userdb.remove_github_link(user_name, "unlinked")
+    link = request.userdb.github_link(user_name)
+    if link and action == ("unlink" if own_page else "remove"):
+        if "password" not in user_data:
+            error = "This account has no other login than GitHub."
+            request.session.flash(error, "error")
+        elif _form_string_value(request.POST, "github_login") != link["login"]:
+            error = f'Not unlinked: type "{link["login"]}" to confirm.'
+            request.session.flash(error, "error")
+        elif own_page:
+            request.userdb.remove_github_link(user_name, "unlinked")
+        else:
+            request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
     return RedirectResponse(url=request.path, status_code=303)
 
 
