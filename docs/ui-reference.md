@@ -50,7 +50,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
 | `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
 | `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link, and redirects |
-| `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account after the password |
+| `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account the user confirms |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
 | `/tests` | GET | `tests` | `tests.html.j2` | Main dashboard; for a logged-in user, page 1 live run tables poll the same route via `?live=run_tables` |
@@ -399,7 +399,7 @@ Cookie ownership is split intentionally:
 | `authenticated_at` | int | Epoch time of the login |
 | `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
-| `github_pending` | string | Key of the GitHub account that waits for the password |
+| `github_pending` | string | Key of the GitHub account that waits for its user |
 
 ### Session validity
 
@@ -418,8 +418,7 @@ and the `Max-Age` of a Remember me cookie is the time left. A session with no
 inactivity. A Remember me login outlasts that on the user's request: it takes
 the 400 days browsers keep a cookie at most
 ([RFC 6265bis](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis),
-section 5.5). A password change or a block still ends it at once, and the server
-asks for the password again before it changes one or gives new access.
+section 5.5). A password change or a block still ends it at once.
 
 A login stamps the session with an HMAC of the username and password, under a
 key [derived](deployment.md#secrets) from the cookie signing secret. The cookie
@@ -661,12 +660,16 @@ page metadata.
 | [API token](#api-tokens) | the token | `/api` and `/mcp`, by its scope | the lifetime chosen for it | a password change, a block, a revocation |
 | Password in the request body | the password, or an API token of the `write` scope | the worker endpoints | one request | -- |
 
-Each pathway refuses a blocked and a pending user. The password is asked again
-to change it, to create or revoke a token, and to link or unlink a GitHub
-account, whichever login made the session. An approver has the same rights after
-either login, so an approver's GitHub account needs the protection of the
-password: GitHub does not tell the server whether the login there used a second
-factor, or when it happened.
+Each pathway refuses a blocked and a pending user. An approver has the same
+rights after either login, so an approver's GitHub account needs the protection
+of the password: GitHub does not tell the server whether the login there used a
+second factor, or when it happened.
+
+The account page asks for the password again before it creates or revokes a token
+or changes the email or the tests repository, and only from a user without a
+linked GitHub account. Whoever holds the session of a linked user can do all of
+these. A change of the password always needs the old one, and ends the tokens,
+the link and every other session.
 
 ### Login flow
 
@@ -740,16 +743,18 @@ GitHub login whose `next` path is `/signup`, so a visitor whose GitHub account
 is linked is logged in.
 
 Another GitHub account returns to the form and waits for
-`GITHUB_PENDING_LINK_MINUTES`. The form names it beside a checkbox, and fills
-in the username when the GitHub login is a valid one. The visitor chooses the
-password, which the worker needs, types an email address and passes the
-captcha. With the box checked, the new user has the link from the start. An
-error of the form keeps the username and the box as the visitor left them. When
-the GitHub account no longer waits, or another one waits than the form named,
-the form reports it and creates no user.
+`GITHUB_PENDING_LINK_MINUTES`. The form names it, fills in the username when the
+GitHub login is a valid one, and asks for no password. The visitor types an email
+address and passes the captcha. The new user has the link from the start and no
+password: GitHub is the only login of the account, nothing on the site removes
+the link or sets a password, and a worker takes an
+[API token](api-reference.md#api-tokens).
+
+When the GitHub account no longer waits, another one waits than the form named,
+or the link fails, the form reports it and leaves no user.
 
 An approver accepts the user as any other, and sees the GitHub account on the
-user's page. Until then both logins refuse the user.
+user's page. Until then the login refuses the user.
 
 ### Logout flow
 
@@ -760,11 +765,12 @@ user's page. Until then both logins refuse the user.
 ### API tokens
 
 The `/user` page in profile mode creates, replaces, and revokes the user's API
-tokens after checking the current password. The form names the scope, `read` or
-`write`, or for an approver `admin`, and a new token lasts the lifetime chosen
-in it; a new token replaces the user's token of the same scope. The page shows,
-for each scope the user holds or may create, when the token was created, when it
-expires, and when it was last used, or that there is none. The response to a new token shows it once, with its scope,
+tokens, after the current password of a user without a linked GitHub account.
+The form names the scope, `read` or `write`, or for an approver `admin`, and a
+new token lasts the lifetime chosen in it; a new token replaces the user's token
+of the same scope. The page shows, for each scope the user holds or may create,
+when the token was created, when it expires, and when it was last used, or that
+there is none. The response to a new token shows it once, with its scope,
 outside the flash messages, because the session cookie is signed and not
 encrypted. Page routes do not accept a token.
 
@@ -791,10 +797,9 @@ A [registration](#registration-with-github) can make the link too. On `/user`:
    flow in the same session, started by the same user. The server exchanges the
    code, reads the account's id and login, and drops the tokens GitHub issues.
    Nothing is linked yet.
-3. `/login/github/link` names the GitHub account and asks for the fishtest
-   password, for `GITHUB_PENDING_LINK_MINUTES`. A wrong password counts as a
-   failed login. The right one links the account the page named, and no other
-   that a second tab brought since.
+3. `/login/github/link` names the GitHub account for
+   `GITHUB_PENDING_LINK_MINUTES`. "Link" links the account the page named, and no
+   other that a second tab brought since.
 
 The GitHub id identifies the account, since its owner can change the login.
 Pages show both, as in "octocat (id 583231)". A GitHub account is linked to one
@@ -803,15 +808,17 @@ addresses do not prove one owner.
 
 A link ends when:
 
-- the user unlinks it, with the password;
+- the user unlinks it;
 - the password changes, on `/user` or by a write to the database, because
   whoever knew the old password could have made the link;
 - an approver removes it on the user's page, or blocks or unblocks the user;
 - the user is removed.
 
+Of a user without a password only the last one ends it, or a password written to
+the database, which then opens the account.
+
 The end of a link ends every session a GitHub login made under it. The session
-that unlinks the account or changes the password goes on, since it gave the
-password.
+that changes the password goes on, since it gave the password.
 
 The account page, the user's own and an approver's view of it, lists the newest
 20 changes of the link, and the server deletes each after

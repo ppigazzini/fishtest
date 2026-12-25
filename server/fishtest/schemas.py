@@ -398,7 +398,8 @@ user_schema = Validator(
     {
         "_id?": ObjectId,
         "username": username,
-        "password": Annotated[str, at.MaxLen(PASSWORD_MAX_LENGTH)],
+        # A user registered with GitHub has none.
+        "password?": Annotated[str, at.MaxLen(PASSWORD_MAX_LENGTH)],
         "registration_time": datetime_utc,
         "pending": bool,
         "blocked": bool,
@@ -451,7 +452,7 @@ github_link_schema = Validator(
     }
 )
 
-# A GitHub account that waits for the password of the user who authorized it.
+# A GitHub account that waits for its user to confirm it.
 github_pending_link_schema = Validator(
     {
         "_id": Annotated[str, Regex(r"[0-9a-f]{32}")],

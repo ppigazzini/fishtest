@@ -554,7 +554,8 @@ class TestUsers(UiUserTestCase):
             follow_redirects=False,
         )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/user")
         updated_user = self.rundb.userdb.get_user(self.username)
         self.assertEqual(updated_user["tests_repo"], self.tests_repo)
 

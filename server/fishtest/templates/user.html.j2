@@ -4,6 +4,30 @@
 {% block title %}{% if profile %}Profile | Stockfish Testing{% else %}User Management | Stockfish Testing{% endif %}{% endblock %}
 
 {% block body %}
+{% macro password_field(id, name, label, autocomplete, strong=false) %}
+  <div class="input-group mb-3">
+    <div class="form-floating">
+      <input
+        type="password"
+        class="form-control"
+        id="{{ id }}"
+        name="{{ name }}"
+        placeholder="{{ label }}"
+        autocomplete="{{ autocomplete }}"
+        {% if strong %}
+          pattern=".{8,}"
+          title="Eight or more characters: a password too simple or trivial to guess will be rejected"
+        {% endif %}
+        required
+      >
+      <label for="{{ id }}" class="d-flex align-items-end">{{ label }}</label>
+    </div>
+    <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
+      <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
+    </button>
+  </div>
+{% endmacro %}
+
 {% set username = user["username"] %}
 {% set tests_repo = user["tests_repo"] %}
 {% set email = user["email"] %}
@@ -67,56 +91,9 @@
         <label for="email" class="d-flex align-items-end">Email</label>
       </div>
 
-      <div class="input-group mb-3">
-        <div class="form-floating">
-          <input
-            type="password"
-            class="form-control"
-            id="password"
-            name="old_password"
-            placeholder="Password"
-            required
-          />
-          <label for="password" class="d-flex align-items-end">Password</label>
-        </div>
-        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
-          <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-        </button>
-      </div>
-
-      <div class="input-group mb-3">
-        <div class="form-floating">
-          <input
-            type="password"
-            class="form-control"
-            id="password"
-            name="password"
-            placeholder="New Password"
-            pattern=".{8,}"
-            title="Eight or more characters: a password too simple or trivial to guess will be rejected"
-          />
-          <label for="password" class="d-flex align-items-end">New Password</label>
-        </div>
-        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
-          <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-        </button>
-      </div>
-
-      <div class="input-group mb-3">
-        <div class="form-floating">
-          <input
-            type="password"
-            class="form-control"
-            id="password2"
-            name="password2"
-            placeholder="Repeat Password"
-          />
-          <label for="password2" class="d-flex align-items-end">Repeat Password</label>
-        </div>
-        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
-          <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-        </button>
-      </div>
+      {% if asks_password %}
+        {{ password_field("profile_password", "old_password", "Password", "current-password") }}
+      {% endif %}
 
       <div class="input-group mb-3">
         <div class="form-floating">
@@ -256,6 +233,82 @@
     {% endif %}
   </form>
 
+  {% if profile %}
+    <section id="account-password" class="mt-4">
+      <h4>Password</h4>
+      {% if "password" in user %}
+        <form id="password_form" action="{{ request.url }}" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="user" value="{{ username }}">
+          {{ password_field("current_password", "old_password", "Current password", "current-password") }}
+          {{ password_field("password", "password", "New password", "new-password", strong=true) }}
+          {{ password_field("password2", "password2", "Repeat new password", "new-password") }}
+          <button type="submit" class="btn btn-primary w-100">Change password</button>
+        </form>
+      {% else %}
+        <p>This account has no password: you log in with GitHub.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if github %}
+    <section id="github-account" class="mt-4">
+      <h4>GitHub account</h4>
+      {% if github.link %}
+        <p>
+          Linked: {{ github_account(github.link.login, github.link._id) }},
+          since {{ format_date(github.link.linked_at) }}.
+          {% if github.link.last_login_at is defined %}
+            Last login with it: {{ format_date(github.link.last_login_at) }}.
+          {% endif %}
+          {% if "password" not in user %}
+            It is the only login of the account, so it stays linked.
+          {% elif profile %}
+            A password change removes the link.
+          {% endif %}
+          {% if profile and not github.can_link %}
+            Login with GitHub is off on this site.
+          {% endif %}
+        </p>
+      {% else %}
+        <p>
+          No GitHub account is linked.
+          {% if github.can_link %}Link one to log in with it.{% endif %}
+        </p>
+      {% endif %}
+      {% if github.link and "password" not in user %}
+      {% elif profile and github.link %}
+        <form id="github_unlink_form" action="/user" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button name="github" value="unlink" type="submit" class="btn btn-danger w-100">
+            Unlink GitHub account
+          </button>
+        </form>
+      {% elif github.can_link %}
+        <form id="github_link_form" action="/user" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button name="github" value="link" type="submit" class="btn btn-primary w-100">
+            Link GitHub account
+          </button>
+        </form>
+      {% elif github.link %}
+        <form id="github_remove_form" action="{{ request.url }}" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button name="github" value="remove" type="submit" class="btn btn-danger w-100">
+            Remove GitHub link
+          </button>
+        </form>
+      {% endif %}
+      {% if github.events %}
+        <ul id="github-events" class="list-unstyled small mt-3">
+          {% for event in github.events %}
+            <li>{{ github_event(event) }}.</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </section>
+  {% endif %}
+
   <section id="api-token" class="mt-4">
     <h4>API tokens</h4>
     {% if profile %}
@@ -301,23 +354,9 @@
     {% if profile %}
       <form id="api_token_form" action="{{ request.url }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="input-group mb-3">
-          <div class="form-floating">
-            <input
-              type="password"
-              class="form-control"
-              id="api_token_password"
-              name="api_token_password"
-              placeholder="Password"
-              autocomplete="current-password"
-              required
-            />
-            <label for="api_token_password" class="d-flex align-items-end">Password</label>
-          </div>
-          <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
-            <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-          </button>
-        </div>
+        {% if asks_password %}
+          {{ password_field("api_token_password", "api_token_password", "Password", "current-password") }}
+        {% endif %}
         <div class="form-floating mb-3">
           <select class="form-select" id="api_token_scope" name="api_token_scope">
             {% for token in api_tokens %}
@@ -354,76 +393,6 @@
       </form>
     {% endif %}
   </section>
-
-  {% if github %}
-    <section id="github-account" class="mt-4">
-      <h4>GitHub account</h4>
-      {% if github.link %}
-        <p>
-          Linked: {{ github_account(github.link.login, github.link._id) }},
-          since {{ format_date(github.link.linked_at) }}.
-          {% if github.link.last_login_at is defined %}
-            Last login with it: {{ format_date(github.link.last_login_at) }}.
-          {% endif %}
-          {% if profile %}A password change removes the link.{% endif %}
-          {% if profile and not github.can_link %}
-            Login with GitHub is off on this site.
-          {% endif %}
-        </p>
-      {% else %}
-        <p>
-          No GitHub account is linked.
-          {% if github.can_link %}Link one to log in with it.{% endif %}
-        </p>
-      {% endif %}
-      {% if profile and github.link %}
-        <form id="github_unlink_form" action="/user" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <div class="input-group mb-3">
-            <div class="form-floating">
-              <input
-                type="password"
-                class="form-control"
-                id="github_password"
-                name="github_password"
-                placeholder="Password"
-                autocomplete="current-password"
-                required
-              />
-              <label for="github_password" class="d-flex align-items-end">Password</label>
-            </div>
-            <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
-              <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
-            </button>
-          </div>
-          <button name="github" value="unlink" type="submit" class="btn btn-danger w-100">
-            Unlink GitHub account
-          </button>
-        </form>
-      {% elif github.can_link %}
-        <form id="github_link_form" action="/user" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button name="github" value="link" type="submit" class="btn btn-primary w-100">
-            Link GitHub account
-          </button>
-        </form>
-      {% elif github.link %}
-        <form id="github_remove_form" action="{{ request.url }}" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button name="github" value="remove" type="submit" class="btn btn-danger w-100">
-            Remove GitHub link
-          </button>
-        </form>
-      {% endif %}
-      {% if github.events %}
-        <ul id="github-events" class="list-unstyled small mt-3">
-          {% for event in github.events %}
-            <li>{{ github_event(event) }}.</li>
-          {% endfor %}
-        </ul>
-      {% endif %}
-    </section>
-  {% endif %}
 </div>
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>

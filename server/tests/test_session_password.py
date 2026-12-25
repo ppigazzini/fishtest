@@ -102,10 +102,28 @@ class TestSessionFollowsThePassword(SessionTestCase):
     def test_password_change_ends_every_other_session(self):
         changer, other = self.logged_in_client(), self.logged_in_client()
         self.assertEqual(
-            self.post_profile(changer, new_password=NEW_PASSWORD).status_code, 302
+            self.post_profile(changer, new_password=NEW_PASSWORD).status_code, 303
         )
         self.assertFalse(self.opens_gated_json(other))
         self.assertFalse(self.opens_a_gated_page(other))
+
+    def test_the_form_of_the_password_keeps_the_repository(self):
+        client = self.logged_in_client()
+        repo = "https://github.com/someone/Stockfish"
+        self.userdb.save_tests_repo(self.username, repo)
+        self.addCleanup(self.userdb.save_tests_repo, self.username, self.tests_repo)
+        page = client.get("/user").text
+        form = {
+            "csrf_token": test_support.extract_csrf_token(page),
+            "user": self.username,
+            "old_password": self.password,
+            "password": NEW_PASSWORD,
+            "password2": NEW_PASSWORD,
+        }
+        response = client.post("/user", data=form, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        user = self.userdb.read_user(self.username)
+        self.assertEqual((user["password"], user["tests_repo"]), (NEW_PASSWORD, repo))
 
     def test_ended_session_is_a_logged_out_session(self):
         changer, other = self.logged_in_client(), self.logged_in_client()
@@ -147,7 +165,7 @@ class TestSessionFollowsThePassword(SessionTestCase):
 
     def test_profile_save_without_a_new_password_keeps_every_session(self):
         changer, other = self.logged_in_client(), self.logged_in_client()
-        self.assertEqual(self.post_profile(changer).status_code, 302)
+        self.assertEqual(self.post_profile(changer).status_code, 303)
         self.assertTrue(self.opens_a_gated_page(other))
 
     def test_password_changed_in_the_database_ends_sessions_too(self):

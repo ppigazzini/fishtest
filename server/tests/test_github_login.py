@@ -395,6 +395,9 @@ class TestDeadline(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
 
 
+TOKEN_FORM = {"api_token_scope": "write", "api_token_lifetime": "90"}
+
+
 class GitHubTestCase(UiUserTestCase):
     username = "TestGitHubUser"
     other = "TestGitHubOther"
@@ -460,12 +463,9 @@ class GitHubTestCase(UiUserTestCase):
             self.callback(client, state=state, code="code-1"), "/login/github/link"
         )
 
-    def confirm(self, client=None, password=None):
+    def confirm(self, client=None):
         return self.post(
-            "/login/github/link",
-            client,
-            github_id=str(self.github.account["id"]),
-            password=password or self.password,
+            "/login/github/link", client, github_id=str(self.github.account["id"])
         )
 
     def link(self):
@@ -594,34 +594,18 @@ class TestLink(GitHubTestCase):
         with self.assertLogs("fishtest.views", "WARNING") as log:
             self.callback(state="x", code="code-1")
             self.callback(state=state, code="code-1")
-            self.authorize()
-            self.confirm(password="wrong-password")
         failure = f"GitHub authorization failed for user: {self.username}, "
         self.assertEqual(
             [record.getMessage() for record in log.records],
             [
                 f"{failure}from: testclient, reason: unknown-state",
                 f"{failure}from: testclient, reason: flow-of-another-user",
-                f"Password confirmation failed for user: {self.username}, "
-                "from: testclient",
             ],
         )
 
-    def test_the_password_confirms(self):
+    def test_a_link_asks_no_password(self):
         self.authorize()
-        response = self.confirm(password="wrong-password")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("Invalid password!", response.text)
-        self.assertIsNone(self.stored())
-        self.confirm()
-        self.assertIsNotNone(self.stored())
-
-    def test_a_wrong_password_counts_as_a_failed_login(self):
-        self.authorize()
-        for _ in range(settings.FAILED_LOGIN_BURST):
-            self.confirm(password="wrong-password")
-        self.assertIn("Too many failed logins", self.confirm().text)
-        self.assertIsNone(self.stored())
+        self.assertNotIn('type="password"', self.page("/login/github/link"))
 
     def test_the_account_a_page_named_is_the_one_it_links(self):
         self.authorize()
@@ -630,9 +614,7 @@ class TestLink(GitHubTestCase):
         self.authorize()
         for github_id in ("1", "", "2x"):
             with self.subTest(github_id=github_id):
-                response = self.post(
-                    "/login/github/link", github_id=github_id, password=self.password
-                )
+                response = self.post("/login/github/link", github_id=github_id)
                 self.assertIn("This page named another GitHub account", response.text)
                 self.assertIn("<strong>hubot</strong> (id 2)", response.text)
                 self.assertIsNone(self.stored())
@@ -713,10 +695,7 @@ class TestLink(GitHubTestCase):
         self.link()
         other = self.make_other()
         self.authorize(other)
-        password = self.userdb.get_user(self.other)["password"]
-        self.assertEqual(
-            self.confirm(other, password=password).headers["location"], "/user"
-        )
+        self.assertEqual(self.confirm(other).headers["location"], "/user")
         page = self.page(client=other)
         self.assertIn("the GitHub account octocat is linked to another user", page)
         self.assertIn("No GitHub account is linked", page)
@@ -786,12 +765,40 @@ class TestUnlink(GitHubTestCase):
         super().setUp()
         self.link()
 
-    def test_unlink_needs_the_password(self):
-        self.post("/user", github="unlink", github_password="wrong-password")
-        self.assertIsNotNone(self.stored())
-        self.post("/user", github="unlink", github_password=self.password)
+    def test_unlink(self):
+        self.post("/user", github="unlink")
         self.assertIsNone(self.stored())
         self.assertEqual(self.kinds(), ["unlinked", "linked"])
+
+    def test_a_linked_user_types_no_password(self):
+        page = self.page()
+        self.assertNotIn('name="api_token_password"', page)
+        self.assertEqual(page.count('name="old_password"'), 1)
+        self.post("/user", api_token="create", **TOKEN_FORM)
+        self.assertIn("write", self.userdb.get_api_tokens(self.username))
+        user = self.userdb.users.find_one({"username": self.username})
+        self.addCleanup(self.userdb.users.replace_one, {"_id": user["_id"]}, user)
+        self.addCleanup(self.userdb.api_tokens.delete_many, {"username": self.username})
+        form = {"user": self.username, "email": "linked@example.com"}
+        with mock.patch("fishtest.views.email_valid", lambda email: (True, email)):
+            self.post("/user", **form)
+        user = self.userdb.users.find_one({"username": self.username})
+        self.assertEqual(user["email"], "linked@example.com")
+
+    def test_a_password_change_asks_the_old_password(self):
+        new = {"password": self.new_password, "password2": self.new_password}
+        email = self.userdb.get_user(self.username)["email"]
+        for old in ({}, {"old_password": "wrong-password"}):
+            self.post("/user", user=self.username, email=email, **new, **old)
+            user = self.userdb.users.find_one({"username": self.username})
+            self.assertEqual(user["password"], self.password)
+        self.assertIsNotNone(self.stored())
+
+    def test_an_unlinked_user_types_the_password(self):
+        self.post("/user", github="unlink")
+        self.post("/user", api_token="create", **TOKEN_FORM)
+        self.assertEqual(self.userdb.get_api_tokens(self.username), {})
+        self.assertIn('name="api_token_password"', self.page())
 
     def test_the_user_cannot_use_the_approvers_button(self):
         for url in ("/user", f"/user/{self.username}"):
@@ -1161,15 +1168,12 @@ class TestLogin(GitHubTestCase):
         for stamp in ("", "0" * 64, None, 1):
             self.assert_ended(self.replay(self.session() | {GITHUB_STAMP_KEY: stamp}))
 
-    def test_an_unlink_keeps_the_session_that_gave_the_password(self):
+    def test_an_unlink_ends_the_session_of_github_that_made_it(self):
         self.log_in()
-        self.post(
-            "/user", self.visitor, github="unlink", github_password="not the password"
-        )
-        self.assertIn(GITHUB_STAMP_KEY, self.session())
-        self.post("/user", self.visitor, github="unlink", github_password=self.password)
-        self.assertNotIn(GITHUB_STAMP_KEY, self.session())
-        self.assert_open()
+        self.post("/user", self.visitor, github="unlink")
+        self.assertIsNone(self.stored())
+        self.assert_ended()
+        self.assert_open(self.client)
 
     def test_a_password_change_keeps_the_session_that_made_it(self):
         self.log_in()
@@ -1286,7 +1290,7 @@ class TestCleanup(GitHubTestCase):
             self.assertEqual(collection.count_documents({}), 0)
 
 
-class TestSignup(GitHubTestCase):
+class SignupTestCase(GitHubTestCase):
     signup_username = "NewGitHubUser"
 
     def setUp(self):
@@ -1331,6 +1335,8 @@ class TestSignup(GitHubTestCase):
     def linked(self):
         return self.userdb.github_links.find_one({"_id": 1})
 
+
+class TestSignup(SignupTestCase):
     def test_register_and_link(self):
         self.assertIn("Register with GitHub", self.page("/signup", self.visitor))
         self.assertEqual(self.begin(), "/signup")
@@ -1338,6 +1344,7 @@ class TestSignup(GitHubTestCase):
         self.assertIn("<strong>octocat</strong> (id 1)", page)
         self.assertIn('value="octocat"', page)
         self.assertNotIn("Register with GitHub", page)
+        self.assertNotIn('type="password"', page)
         self.assertIsNone(self.linked())
         response = self.register(link_github="1")
         self.assertEqual(response.headers["location"], "/login")
@@ -1351,10 +1358,11 @@ class TestSignup(GitHubTestCase):
         self.assertEqual(self.begin(), "/signup")
         self.assertIn("octocat", self.page("/user", self.visitor))
 
-    def test_the_visitor_can_decline_the_link(self):
+    def test_a_form_that_named_no_account_registers_with_a_password(self):
+        # Another tab brought the GitHub account after the form was drawn.
         self.begin()
         self.assertEqual(self.register().headers["location"], "/login")
-        self.assertIsNotNone(self.new_user())
+        self.assertEqual(self.new_user()["password"], self.signup_password)
         self.assertIsNone(self.linked())
         self.assertNotIn("octocat", self.page("/signup", self.visitor))
 
@@ -1374,14 +1382,11 @@ class TestSignup(GitHubTestCase):
         self.assertEqual(self.register(link_github="1").headers["location"], "/login")
         self.assertIsNotNone(self.linked())
 
-    def test_an_error_of_the_form_keeps_the_choices(self):
+    def test_an_error_of_the_form_keeps_the_username(self):
         self.begin()
-        box = 'name="link_github" value="1" {}>'
-        for choice, checked in (({}, ""), ({"link_github": "1"}, "checked ")):
-            with self.subTest(checked=checked):
-                page = self.register(username="chosen", password2="x", **choice).text
-                self.assertIn('value="chosen"', page)
-                self.assertIn(box.format(checked), " ".join(page.split()))
+        page = self.register(username="chosen", tests_repo="x", link_github="1").text
+        self.assertIn('value="chosen"', page)
+        self.assertIn('name="link_github" value="1"', page)
 
     def test_the_account_the_form_named_is_the_one_it_links(self):
         self.begin()
@@ -1405,7 +1410,7 @@ class TestSignup(GitHubTestCase):
         self.assertIn("Register with GitHub", response.text)
         self.assertIsNone(self.new_user())
 
-    def test_a_link_that_fails_leaves_a_registered_user(self):
+    def test_a_link_that_fails_leaves_no_user(self):
         for failure in (
             mock.patch.object(
                 self.userdb, "confirm_github_link", side_effect=AutoReconnect
@@ -1413,15 +1418,16 @@ class TestSignup(GitHubTestCase):
             # An approver rejects the user in between.
             mock.patch.object(self.userdb, "_login_state", return_value=None),
         ):
-            self.userdb.users.delete_many({"username": self.signup_username})
-            self.userdb.clear_cache()
             self.begin()
             with failure:
                 response = self.register(link_github="1")
-            self.assertEqual(response.headers["location"], "/login")
-            self.assertIsNotNone(self.new_user())
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("GitHub", response.text)
+            self.assertIn("Register with GitHub", response.text)
+            self.assertIsNone(self.new_user())
             self.assertIsNone(self.linked())
-            self.assertIn("GitHub", self.page("/login", self.visitor))
+        self.begin()
+        self.assertEqual(self.register(link_github="1").headers["location"], "/login")
 
     def test_another_host_leads_to_the_form(self):
         with mock.patch.dict("os.environ", {"FISHTEST_URL": "https://site.example"}):
@@ -1434,9 +1440,8 @@ class TestSignup(GitHubTestCase):
             self.username, github_login.GitHubAccount(1, "octocat")
         )
         self.userdb.confirm_github_link(self.username, self.password, key)
-        self.register(link_github="1")
-        self.assertIsNotNone(self.new_user())
-        self.assertIn("Not linked", self.page("/login", self.visitor))
+        self.assertIn("Not linked", self.register(link_github="1").text)
+        self.assertIsNone(self.new_user())
         self.assertEqual(self.linked()["user_id"], self.stored()["user_id"])
 
     def test_a_linked_account_logs_in(self):
@@ -1483,6 +1488,88 @@ class TestSignup(GitHubTestCase):
             response = self.register(link_github="1")
         self.assertIn("The GitHub request has expired.", response.text)
         self.assertIsNone(self.new_user())
+
+
+class TestUserWithoutPassword(SignupTestCase):
+    """A user registered with GitHub, whose only login it is."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(
+            self.userdb.api_tokens.delete_many, {"username": self.signup_username}
+        )
+        self.begin()
+        form = {"password": "", "password2": "", "link_github": "1"}
+        self.assertEqual(self.register(**form).headers["location"], "/login")
+        self.userdb.users.update_one(
+            {"username": self.signup_username}, {"$set": {"pending": False}}
+        )
+        self.userdb.clear_cache()
+        self.assertEqual(self.begin(), "/signup")
+
+    def worker_call(self, password):
+        body = {"worker_info": {"username": self.signup_username}, "password": password}
+        return self.visitor.post("/api/request_version", json=body).status_code
+
+    def test_the_pages_show_no_password(self):
+        self.assertNotIn("password", self.new_user())
+        page = self.page("/user", self.visitor)
+        self.assertIn("This account has no password", page)
+        self.assertIn("It is the only login of the account", page)
+        self.assertNotIn('type="password"', page)
+        self.assertNotIn("Unlink GitHub account", page)
+        self.assertIn("was linked", page)
+
+    def test_no_password_opens_the_user(self):
+        for password in ("", "None", "null", self.signup_password):
+            with self.subTest(password=password):
+                client = self.new_client()
+                self.post(
+                    "/login", client, username=self.signup_username, password=password
+                )
+                self.assertEqual(client.get("/user").status_code, 302)
+                self.assertEqual(self.worker_call(password), 401)
+
+    def test_a_token_runs_the_worker(self):
+        response = self.post("/user", self.visitor, api_token="create", **TOKEN_FORM)
+        token = response.text.partition('id="new-api-token"')[2]
+        token = token.partition(">")[2].partition("<")[0]
+        self.assertEqual(self.worker_call(token), 200)
+
+    def test_the_profile_form_sets_no_password(self):
+        with mock.patch("fishtest.views.email_valid", lambda email: (True, email)):
+            self.post(
+                "/user",
+                self.visitor,
+                user=self.signup_username,
+                email="moved@example.com",
+                password=self.new_password,
+                password2=self.new_password,
+            )
+        user = self.new_user()
+        self.assertEqual(user["email"], "moved@example.com")
+        self.assertNotIn("password", user)
+
+    def test_nobody_removes_the_only_login(self):
+        approver = self.make_other(approver=True)
+        url = f"/user/{self.signup_username}"
+        self.assertNotIn("Remove GitHub link", self.page(url, approver))
+        self.post("/user", self.visitor, github="unlink")
+        self.post(url, approver, github="remove")
+        for blocked in ("1", "0"):
+            self.post(url, approver, user=self.signup_username, blocked=blocked)
+            self.assertEqual(self.visitor.get("/user").status_code, 302)
+            self.assertIsNotNone(self.linked())
+        self.begin()
+        self.assertEqual(self.visitor.get("/user").status_code, 200)
+
+    def test_a_password_written_to_the_database_replaces_the_link(self):
+        self.userdb.users.update_one(
+            {"username": self.signup_username},
+            {"$set": {"password": self.new_password}},
+        )
+        self.assertIsNone(self.userdb.github_link(self.signup_username))
+        self.assertEqual(self.worker_call(self.new_password), 200)
 
 
 class TestIndexes(GitHubTestCase):
