@@ -506,6 +506,9 @@ class TestLink(GitHubTestCase):
         page = self.page()
         self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
         self.assertEqual(page.count("octocat"), 1)
+        self.assertNotIn('type="password"', page)
+        self.post("/user", github="unlink")
+        self.assertIn('id="password_form"', self.page())
 
     def test_nothing_else_of_github_is_kept(self):
         with mock.patch("builtins.print") as log:
@@ -761,8 +764,7 @@ class TestUnlink(GitHubTestCase):
 
     def test_a_linked_user_types_no_password(self):
         page = self.page()
-        self.assertNotIn('name="api_token_password"', page)
-        self.assertEqual(page.count('name="old_password"'), 1)
+        self.assertNotIn('type="password"', page)
         self.post("/user", api_token="create", **TOKEN_FORM)
         self.assertIn("write", self.userdb.get_api_tokens(self.username))
         user = self.userdb.users.find_one({"username": self.username})
@@ -1497,7 +1499,6 @@ class TestUserWithoutPassword(SignupTestCase):
     def test_the_pages_show_no_password(self):
         self.assertNotIn("password", self.new_user())
         page = self.page("/user", self.visitor)
-        self.assertIn("This account has no password", page)
         self.assertIn("It is the only login of the account", page)
         self.assertNotIn('type="password"', page)
         self.assertNotIn("Unlink GitHub account", page)

@@ -233,21 +233,17 @@
     {% endif %}
   </form>
 
-  {% if profile %}
+  {% if asks_password %}
     <section id="account-password" class="mt-4">
       <h4>Password</h4>
-      {% if "password" in user %}
-        <form id="password_form" action="{{ request.url }}" method="POST">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="user" value="{{ username }}">
-          {{ password_field("current_password", "old_password", "Current password", "current-password") }}
-          {{ password_field("password", "password", "New password", "new-password", strong=true) }}
-          {{ password_field("password2", "password2", "Repeat new password", "new-password") }}
-          <button type="submit" class="btn btn-primary w-100">Change password</button>
-        </form>
-      {% else %}
-        <p>This account has no password: you log in with GitHub.</p>
-      {% endif %}
+      <form id="password_form" action="{{ request.url }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="user" value="{{ username }}">
+        {{ password_field("current_password", "old_password", "Current password", "current-password") }}
+        {{ password_field("password", "password", "New password", "new-password", strong=true) }}
+        {{ password_field("password2", "password2", "Repeat new password", "new-password") }}
+        <button type="submit" class="btn btn-primary w-100">Change password</button>
+      </form>
     </section>
   {% endif %}
 
@@ -264,7 +260,7 @@
           {% if "password" not in user %}
             It is the only login of the account, so it stays linked.
           {% elif profile %}
-            A password change removes the link.
+            Unlink it to change your password.
           {% endif %}
           {% if profile and not github.can_link %}
             Login with GitHub is off on this site.
