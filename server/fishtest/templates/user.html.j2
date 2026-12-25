@@ -84,6 +84,31 @@
   </div>
 {% endmacro %}
 
+{% macro passkey_removal(passkey, number) %}
+  <button type="button" class="btn btn-sm btn-danger" data-bs-toggle="modal" data-bs-target="#passkey_modal_{{ number }}" aria-label="Remove {{ passkey.name }}">
+    Remove
+  </button>
+  <div id="passkey_modal_{{ number }}" class="modal fade" tabindex="-1" aria-labelledby="passkey_title_{{ number }}" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <form action="/user" method="POST" class="modal-content">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="passkey_id" value="{{ passkey.id }}">
+        <div class="modal-header">
+          <h5 id="passkey_title_{{ number }}" class="modal-title text-break">Remove {{ passkey.name }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          It no longer opens your account. Delete it on the device too.
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button name="passkey" value="remove" type="submit" class="btn btn-danger">Remove</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endmacro %}
+
 {% set username = user["username"] %}
 {% set tests_repo = user["tests_repo"] %}
 {% set email = user["email"] %}
@@ -367,6 +392,61 @@
     </section>
   {% endif %}
 
+  {% if passkeys is not none and (profile or passkeys) %}
+    <section id="passkeys" class="mt-4">
+      <h4>Passkeys</h4>
+      {% if profile %}
+        <p>
+          A passkey stays in your phone, computer or password manager, which asks
+          for your fingerprint, face or PIN to use it.
+        </p>
+      {% endif %}
+      <ul class="list-unstyled">
+        {% for passkey in passkeys %}
+          <li class="mb-2">
+            <strong class="text-break">{{ passkey.name }}</strong>{% if passkey.synced %}
+              <span class="badge text-bg-secondary">Synced</span>{% endif %}:
+            Added: {{ passkey.created }}.
+            {% if passkey.last_used %}
+              Last used: {{ passkey.last_used }}.
+            {% else %}
+              Not used yet.
+            {% endif %}
+            {% if profile and confirmed %}
+              {{ passkey_removal(passkey, loop.index) }}
+            {% endif %}
+          </li>
+        {% else %}
+          <li>No passkey.</li>
+        {% endfor %}
+      </ul>
+      {% if profile and not confirmed %}
+        {{ confirm_button("change the passkeys") }}
+      {% elif profile %}
+        <form id="passkey_form" action="/user" method="POST" data-passkey="add" class="d-none">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="passkey" value="add">
+          <input type="hidden" name="passkey_answer">
+          <div class="form-floating mb-3">
+            <input
+              class="form-control"
+              id="passkey_name"
+              name="passkey_name"
+              placeholder="Name"
+              pattern=".*\S.*"
+              maxlength="{{ passkey_name_max_length }}"
+              title="A name to know the device by"
+              autocomplete="off"
+              required
+            >
+            <label for="passkey_name">Name, such as My phone</label>
+          </div>
+          <button type="submit" class="btn btn-primary w-100">Add passkey</button>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+
   <section id="api-token" class="mt-4">
     <h4>API tokens</h4>
     {% if profile %}
@@ -454,6 +534,7 @@
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>
 <script src="{{ static_url('fishtest:static/js/github_unlink.js') }}"></script>
+<script src="{{ static_url('fishtest:static/js/passkeys.js') }}"></script>
 {% if profile %}
   <script src="{{ static_url('fishtest:static/js/user_profile.js') }}"></script>
 {% endif %}

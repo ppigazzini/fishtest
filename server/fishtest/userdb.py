@@ -748,6 +748,16 @@ class UserDb:
             return False
         return self._delete_passkey(username, passkey, "removed", removed_by)
 
+    def remove_passkeys(self, username, reason, *, removed_by=None):
+        """Remove every passkey of a user, and return how many there were."""
+        user = self._login_state(username)
+        if user is None:
+            return 0
+        return sum(
+            self._delete_passkey(username, passkey, reason, removed_by)
+            for passkey in self.passkeys.find({"user_id": user["_id"]})
+        )
+
     def _delete_passkey(self, username, passkey, reason, removed_by=None):
         by = f", by: {removed_by}" if removed_by else ""
         deleted = self.passkeys.delete_one({"_id": passkey["_id"]}).deleted_count

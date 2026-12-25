@@ -32,8 +32,8 @@ from valgebra import ValidationError
 
 import fishtest.github_api as gh
 import fishtest.stats.stat_util
-from fishtest import github_login
-from fishtest.constants import API_TOKEN_SCOPES
+from fishtest import github_login, passkeys
+from fishtest.constants import API_TOKEN_SCOPES, PASSKEY_NAME_MAX_LENGTH
 from fishtest.http.boundary import (
     build_template_context,
     commit_session_response,
@@ -2046,7 +2046,10 @@ def _changes_access(form: Mapping[str, Any], user_data: dict[str, Any]) -> bool:
     A new password is not here: its form asks for the old one, which is a proof.
     """
     email = _form_string_value(form, "email").strip() or user_data["email"]
-    return "github" in form or "api_token" in form or email != user_data["email"]
+    return (
+        any(change in form for change in ("api_token", "github", "passkey"))
+        or email != user_data["email"]
+    )
 
 
 def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
@@ -2398,6 +2401,93 @@ def _github_section(
     return {"link": link, "can_link": can_link}
 
 
+# === Passkeys ===
+def _passkey_site(request: _ViewContext) -> passkeys.PasskeySite | None:
+    """Return the site a passkey works on, or None for a page of another host."""
+    site = passkeys.passkey_site()
+    if site is None or request.host.lower() != urlsplit(site.origin).netloc:
+        return None
+    return site
+
+
+def passkey_options(request: _ViewContext) -> Response:
+    """Answer the script of a page with what its browser asks a device for."""
+    _append_no_store_headers(request)
+    site = _passkey_site(request)
+    if site is None:
+        raise StarletteHTTPException(status_code=404)
+    userid = request.authenticated_userid
+    if not userid or not session_is_confirmed(request.session.data):
+        raise StarletteHTTPException(status_code=403)
+    options = passkeys.options_to_add(
+        request.session.data,
+        site,
+        userid,
+        request.userdb.get_passkeys(userid, site),
+    )
+    return Response(options, media_type="application/json")
+
+
+def _apply_passkey_form(request: _ViewContext, userid: str) -> RedirectResponse:
+    """Add a passkey to the user's own account, or remove one."""
+    if _form_string_value(request.POST, "passkey") == "remove":
+        passkey_id = _form_string_value(request.POST, "passkey_id")
+        request.userdb.remove_passkey(userid, passkey_id)
+        return _to_profile(request)
+    site = _passkey_site(request)
+    if site is None:
+        raise StarletteHTTPException(status_code=404)
+    name = _form_string_value(request.POST, "passkey_name").strip()
+    if not 0 < len(name) <= PASSKEY_NAME_MAX_LENGTH or not name.isprintable():
+        return _to_profile(
+            request,
+            f"Name the passkey with 1 to {PASSKEY_NAME_MAX_LENGTH} characters.",
+        )
+    try:
+        made = passkeys.new_passkey(
+            request.session.data,
+            site,
+            _form_string_value(request.POST, "passkey_answer"),
+        )
+    except passkeys.PasskeyError as e:
+        _log_passkey_failure(request, e)
+        return _to_profile(request, "The passkey was not added. Try again.")
+    return _to_profile(request, request.userdb.add_passkey(userid, name, made))
+
+
+def _log_passkey_failure(request: _ViewContext, error: passkeys.PasskeyError) -> None:
+    logger.warning(
+        "Passkey refused for user: %s, from: %s, reason: %s",
+        request.authenticated_userid,
+        request.remote_addr,
+        error,
+    )
+
+
+def _passkey_rows(
+    request: _ViewContext,
+    user_name: str,
+) -> list[dict[str, Any]] | None:
+    """Describe the passkeys of a user for this site, or None where there are none."""
+    site = _passkey_site(request)
+    if site is None:
+        return None
+    return [
+        {
+            "id": passkey["_id"],
+            "name": passkey["name"],
+            "synced": passkey["synced"],
+            "created": format_date(passkey["created_at"]),
+            "last_used": (
+                format_date(passkey["last_used_at"])
+                if "last_used_at" in passkey
+                else None
+            ),
+        }
+        for passkey in request.userdb.get_passkeys(user_name, site)
+    ]
+
+
 def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
     _append_no_store_headers(request)
     _append_opener_policy_header(request)
@@ -2419,6 +2509,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         return _to_profile(request, _CONFIRM_FIRST)
     if "github" in request.POST:
         return _apply_github_form(request, user_data, userid)
+    if profile and "passkey" in request.POST:
+        return _apply_passkey_form(request, userid)
     new_api_token = None
     if profile and "api_token" in request.POST:
         new_api_token = _apply_api_token_form(request, user_data)
@@ -2498,6 +2590,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 if request.userdb.revoke_api_token(user_name):
                     request.session.flash("API token revoked")
                 request.userdb.remove_github_link(user_name, "password_changed")
+                if request.userdb.remove_passkeys(user_name, "password_changed"):
+                    request.session.flash("Passkeys removed")
                 # This browser stays logged in, and every other session ends.
                 request.session.data[SESSION_STAMP_KEY] = password_stamp(
                     user_name,
@@ -2512,10 +2606,11 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 + " user "
                 + user_name,
             )
-            # Before the save, so a failed save leaves no token and no GitHub link
-            # behind a block. An unblock revokes too: the user may have been blocked
-            # outside this form.
+            # Before the save, so a failed save leaves no token, no passkey and no
+            # GitHub link behind a block. An unblock revokes too: the user may have
+            # been blocked outside this form.
             request.userdb.revoke_api_token(user_name)
+            request.userdb.remove_passkeys(user_name, "removed", removed_by=userid)
             if "password" in user_data:
                 request.userdb.remove_github_link(
                     user_name,
@@ -2585,6 +2680,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
         "github": _github_section(request, user_name, profile=profile),
+        "passkeys": _passkey_rows(request, user_name),
+        "passkey_name_max_length": PASSKEY_NAME_MAX_LENGTH,
         "confirmed": confirmed,
     }
 
@@ -4615,6 +4712,11 @@ _VIEW_ROUTES: list[_ViewRoute] = [
             "require_csrf": True,
             "request_method": ("GET", "POST"),
         },
+    ),
+    (
+        passkey_options,
+        "/login/passkey/options",
+        {"require_csrf": True, "request_method": "POST"},
     ),
     (
         github_confirm,

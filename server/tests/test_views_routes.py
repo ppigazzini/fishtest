@@ -43,6 +43,7 @@ _DUAL_METHOD_ROUTES = {
 
 _POST_ONLY_ROUTES = {
     "/login/github",
+    "/login/passkey/options",
     "/logout",
     "/tests/approve",
     "/tests/delete",
