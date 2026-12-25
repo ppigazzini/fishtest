@@ -949,7 +949,6 @@ class TestApiTokenProfilePage(_TokenTestCase):
         self,
         action,
         *,
-        password=None,
         path="/user",
         lifetime=str(API_TOKEN_DEFAULT_LIFETIME_DAYS),
         scope="read",
@@ -959,7 +958,6 @@ class TestApiTokenProfilePage(_TokenTestCase):
         data = {
             "csrf_token": test_support.extract_csrf_token(page.text),
             "api_token": action,
-            "api_token_password": self.password if password is None else password,
             "api_token_scope": scope,
         }
         if lifetime is not None:
@@ -1040,28 +1038,6 @@ class TestApiTokenProfilePage(_TokenTestCase):
         self.assertIn(self.username, session)
         self.assertNotIn(token, session)
 
-    def test_wrong_password_changes_nothing(self):
-        token = self.create_token()
-        for action in ("create", "revoke"):
-            with self.subTest(action=action):
-                response = self.post_form(action, password="wrong")
-                self.assertEqual(response.status_code, 200)
-                self.assertIn("Invalid password!", response.text)
-                self.assertIsNone(TOKEN_RE.search(response.text))
-                self.assertEqual(
-                    self.userdb.api_token_grant(token), (self.username, "read")
-                )
-
-    def test_wrong_passwords_count_as_failed_logins(self):
-        with patch("builtins.print"):
-            for _ in range(FAILED_LOGIN_BURST):
-                response = self.post_form("create", password="wrong")
-                self.assertIn("Invalid password!", response.text)
-            response = self.post_form("create")
-        self.assertIn("Too many failed logins from this address.", response.text)
-        self.assertIsNone(TOKEN_RE.search(response.text))
-        self.assertEqual(self.userdb.get_api_tokens(self.username), {})
-
     def test_revoke_removes_the_token(self):
         token = self.create_token()
         response = self.post_form("revoke")
@@ -1078,7 +1054,7 @@ class TestApiTokenProfilePage(_TokenTestCase):
     def test_post_requires_csrf(self):
         response = self.client.post(
             "/user",
-            data={"api_token": "create", "api_token_password": self.password},
+            data={"api_token": "create"},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 403)
@@ -1132,7 +1108,6 @@ class TestApiTokenProfilePage(_TokenTestCase):
             data={
                 "csrf_token": test_support.extract_csrf_token(page.text),
                 "api_token": "create",
-                "api_token_password": self.password,
             },
             follow_redirects=False,
         )
@@ -1238,7 +1213,6 @@ class TestApiTokenProfilePage(_TokenTestCase):
                 data={
                     "csrf_token": test_support.extract_csrf_token(page.text),
                     "api_token": "create",
-                    "api_token_password": self.password,
                 },
                 follow_redirects=False,
             )

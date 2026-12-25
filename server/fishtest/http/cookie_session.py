@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 from fishtest.http.settings import (
     AUTHENTICATION_SECRET,
+    CONFIRMATION_SECONDS,
     SESSION_MAX_AGE_SECONDS,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
     secret_value,
@@ -34,6 +35,7 @@ SESSION_COOKIE_NAME: Final[str] = "fishtest_session"
 HOST_ONLY_SESSION_COOKIE_NAME: Final[str] = f"__Host-{SESSION_COOKIE_NAME}"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
 AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
+CONFIRMED_AT_KEY: Final[str] = "confirmed_at"
 GITHUB_STAMP_KEY: Final[str] = "github_stamp"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
 INSECURE_DEV_ENV: Final[str] = "FISHTEST_INSECURE_DEV"
@@ -139,10 +141,10 @@ def session_matches_github_link(
     )
 
 
-def _login_time(session_data: Mapping[str, object]) -> int:
-    """Return when the session's user logged in as an epoch time, or 0."""
-    login_time = session_data.get(AUTHENTICATED_AT_KEY)
-    return login_time if isinstance(login_time, int) else 0
+def _epoch_time(session_data: Mapping[str, object], key: str) -> int:
+    """Return the epoch time a session holds under a key, or 0."""
+    value = session_data.get(key)
+    return value if isinstance(value, int) else 0
 
 
 def session_seconds_left(session_data: Mapping[str, object]) -> int:
@@ -155,7 +157,21 @@ def session_seconds_left(session_data: Mapping[str, object]) -> int:
     remembered = session_data.get("remember_max_age")
     if isinstance(remembered, int):
         lifetime = min(remembered, SESSION_REMEMBER_ME_MAX_AGE_SECONDS)
-    return max(0, _login_time(session_data) + lifetime - int(time.time()))
+    login_time = _epoch_time(session_data, AUTHENTICATED_AT_KEY)
+    return max(0, login_time + lifetime - int(time.time()))
+
+
+def session_is_confirmed(session_data: Mapping[str, object]) -> bool:
+    """Return whether the user logged in, or proved it is them again, lately.
+
+    A session lasts for months, so holding one is no proof of its owner. No use
+    renews the time: a copy of the cookie would keep itself confirmed.
+    """
+    proved_at = max(
+        _epoch_time(session_data, AUTHENTICATED_AT_KEY),
+        _epoch_time(session_data, CONFIRMED_AT_KEY),
+    )
+    return time.time() < proved_at + CONFIRMATION_SECONDS
 
 
 def _utc_now_iso() -> str:
@@ -261,6 +277,7 @@ def mark_session_force_clear(request: Request) -> None:
 __all__ = [
     "AUTHENTICATED_AT_KEY",
     "AUTHENTICATION_SECRET_MIN_LENGTH",
+    "CONFIRMED_AT_KEY",
     "DEFAULT_SAMESITE",
     "GITHUB_STAMP_KEY",
     "HOST_ONLY_SESSION_COOKIE_NAME",
@@ -276,6 +293,7 @@ __all__ = [
     "mark_session_force_clear",
     "mark_session_max_age",
     "password_stamp",
+    "session_is_confirmed",
     "session_matches_github_link",
     "session_matches_password",
     "session_seconds_left",

@@ -31,6 +31,7 @@ _GET_ONLY_ROUTES = {
 
 _DUAL_METHOD_ROUTES = {
     "/login",
+    "/login/confirm",
     "/login/github/link",
     "/signup",
     "/tests/run",

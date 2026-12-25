@@ -28,6 +28,12 @@
   </div>
 {% endmacro %}
 
+{% macro confirm_button(change) %}
+  <button type="submit" form="confirm_form" class="btn btn-primary w-100">
+    Confirm with {{ "GitHub" if links_github else "your password" }} to {{ change }}
+  </button>
+{% endmacro %}
+
 {% macro github_unlink(action, url, label, login, effects) %}
   <button type="button" class="btn btn-danger w-100" data-bs-toggle="modal" data-bs-target="#github_unlink_modal">
     {{ label }}
@@ -83,6 +89,7 @@
 {% set email = user["email"] %}
 {% set registration_time = format_date(user["registration_time"]) if user.get("registration_time") else "Unknown" %}
 {% set user_groups = user["groups"] %}
+{% set links_github = github and github.link and github.can_link %}
 
 <div class="col-limited-size">
   <header class="text-md-center py-2">
@@ -120,6 +127,12 @@
     </div>
   </header>
 
+  {% if profile and not confirmed %}
+    <form id="confirm_form" action="/login/confirm" method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    </form>
+  {% endif %}
+
   <form id="profile_form" action="{{ request.url }}" method="POST" data-profile-mode="{{ '1' if profile else '0' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input
@@ -128,22 +141,26 @@
       value="{{ username }}"
     >
     {% if profile %}
-      <div class="form-floating mb-3">
-        <input
-          type="email"
-          class="form-control mb-3"
-          id="email"
-          name="email"
-          value="{{ email }}"
-          placeholder="Email"
-          required
-        />
-        <label for="email" class="d-flex align-items-end">Email</label>
+      <div class="input-group mb-3">
+        <div class="form-floating">
+          <input
+            type="email"
+            class="form-control"
+            id="email"
+            name="email"
+            value="{{ email }}"
+            placeholder="Email"
+            required
+            {% if not confirmed %}readonly{% endif %}
+          >
+          <label for="email" class="d-flex align-items-end">Email</label>
+        </div>
+        {% if not confirmed %}
+          <button type="submit" form="confirm_form" class="input-group-text" aria-label="Change the email">
+            Change
+          </button>
+        {% endif %}
       </div>
-
-      {% if asks_password %}
-        {{ password_field("profile_password", "old_password", "Password", "current-password") }}
-      {% endif %}
 
       <div class="input-group mb-3">
         <div class="form-floating">
@@ -283,7 +300,7 @@
     {% endif %}
   </form>
 
-  {% if asks_password %}
+  {% if profile and "password" in user and not (github and github.link) %}
     <section id="account-password" class="mt-4">
       <h4>Password</h4>
       <form id="password_form" action="{{ request.url }}" method="POST">
@@ -323,6 +340,11 @@
         </p>
       {% endif %}
       {% if github.link and "password" not in user %}
+      {% elif profile and not confirmed %}
+        {% if links_github %}
+          <p>If GitHub does not open, log out and log in with your password.</p>
+        {% endif %}
+        {{ confirm_button("unlink it" if github.link else "link one") }}
       {% elif profile and github.link %}
         {{ github_unlink("unlink", "/user", "Unlink GitHub account", github.link.login, [
           "You log in with your fishtest password, and no longer with GitHub.",
@@ -387,12 +409,11 @@
         </li>
       {% endfor %}
     </ul>
-    {% if profile %}
+    {% if profile and not confirmed %}
+      {{ confirm_button("change the tokens") }}
+    {% elif profile %}
       <form id="api_token_form" action="{{ request.url }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        {% if asks_password %}
-          {{ password_field("api_token_password", "api_token_password", "Password", "current-password") }}
-        {% endif %}
         <div class="form-floating mb-3">
           <select class="form-select" id="api_token_scope" name="api_token_scope">
             {% for token in api_tokens %}

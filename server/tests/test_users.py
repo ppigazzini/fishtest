@@ -522,7 +522,6 @@ class TestUsers(UiUserTestCase):
             "/user",
             data={
                 "user": self.username,
-                "old_password": self.password,
                 "email": "updated-auth-user@example.com",
                 "tests_repo": original_tests_repo,
             },
@@ -546,7 +545,6 @@ class TestUsers(UiUserTestCase):
             "/user",
             data={
                 "user": self.username,
-                "old_password": self.password,
                 "email": user["email"],
                 "tests_repo": self.tests_repo + "/",
                 "csrf_token": csrf,
@@ -662,7 +660,6 @@ class TestUsers(UiUserTestCase):
                 "/user",
                 data={
                     "user": self.username,
-                    "old_password": self.password,
                     "email": "new@example.com",
                     "tests_repo": before["tests_repo"],
                     "csrf_token": csrf,
