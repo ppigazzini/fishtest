@@ -951,13 +951,14 @@ Rendered structure:
 | `blocked` | bool |
 | `confirmed` | bool, whether the session may [change the account](ui-reference.md#confirmation-of-a-change) |
 | `passkeys` | list of dict, or `None` to show no section: `id`, `name`, `synced` (bool), `created`, `last_used`, a string or `None` before the first use |
+| `passkey_is_only_login` | bool, whether nothing but the one passkey logs the user in |
 | `passkey_name_max_length` | int |
 | `new_api_token` | string, or `None` except in the response that created it |
 | `new_api_token_scope` | string, the scope of `new_api_token`, or `None` without one |
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |
 | `api_token_lifetimes` | tuple of int, the lifetimes in days a new token can have |
 | `api_token_default_lifetime` | int, the lifetime selected first |
-| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`, `last_login_at` after a GitHub login) or `None`; `events`, the changes of the link, the newest first; `can_link`, whether the page offers to link one |
+| `github` | dict, or `None` to show no section: `link`, the stored link (`login`, `_id`, `linked_at`, `last_login_at` after a GitHub login) or `None`; `can_link`, whether the page offers to link one; `only_login`, whether nothing else logs the user in |
 
 Tests repository contract:
 

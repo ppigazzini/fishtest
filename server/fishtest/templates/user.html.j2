@@ -120,6 +120,7 @@
 {% set registration_time = format_date(user["registration_time"]) if user.get("registration_time") else "Unknown" %}
 {% set user_groups = user["groups"] %}
 {% set links_github = github and github.link and github.can_link %}
+{% set other_login = "fishtest password" if "password" in user else "passkey" %}
 
 <div class="col-limited-size">
   <header class="text-md-center py-2">
@@ -358,9 +359,9 @@
           {% if github.link.last_login_at is defined %}
             Last login with it: {{ format_date(github.link.last_login_at) }}.
           {% endif %}
-          {% if "password" not in user %}
+          {% if github.only_login %}
             It is the only login of the account, so it stays linked.
-          {% elif profile %}
+          {% elif profile and "password" in user %}
             Unlink it to change your password.
           {% endif %}
           {% if profile and not github.can_link %}
@@ -373,7 +374,7 @@
           {% if github.can_link %}Link one to log in with it.{% endif %}
         </p>
       {% endif %}
-      {% if github.link and "password" not in user %}
+      {% if github.only_login %}
       {% elif profile and not confirmed %}
         {% if links_github and not passkeys %}
           <p>If GitHub does not open, log out and log in with your password.</p>
@@ -381,7 +382,7 @@
         {{ confirm_button("unlink it" if github.link else "link one") }}
       {% elif profile and github.link %}
         {{ github_unlink("unlink", "/user", "Unlink GitHub account", github.link.login, [
-          "You log in with your fishtest password, and no longer with GitHub.",
+          "You log in with your " ~ other_login ~ ", and no longer with GitHub.",
           "Every session opened with GitHub ends, this one too if GitHub opened it.",
           "Your API tokens keep working.",
         ]) }}
@@ -394,7 +395,7 @@
         </form>
       {% elif github.link %}
         {{ github_unlink("remove", request.url, "Remove GitHub link", github.link.login, [
-          username ~ " logs in with the fishtest password, and no longer with GitHub.",
+          username ~ " logs in with the " ~ other_login ~ ", and no longer with GitHub.",
           "Every session that " ~ username ~ " opened with GitHub ends.",
         ]) }}
       {% endif %}
@@ -421,7 +422,9 @@
             {% else %}
               Not used yet.
             {% endif %}
-            {% if profile and confirmed %}
+            {% if passkey_is_only_login %}
+              It is the only login of the account, so it stays.
+            {% elif profile and confirmed %}
               {{ passkey_removal(passkey, loop.index) }}
             {% endif %}
           </li>

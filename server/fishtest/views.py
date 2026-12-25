@@ -2405,7 +2405,7 @@ def _apply_github_form(
 
     On another user's page only an approver gets here, and removes the link. The
     form that ends a link carries the login of the GitHub account, typed by hand.
-    The link of a user without a password stays: no other login opens the account.
+    The link stays when no other login opens the account.
     """
     action = _form_string_value(request.POST, "github")
     user_name = user_data["username"]
@@ -2416,7 +2416,7 @@ def _apply_github_form(
             return _to_profile(request, "Unlink your GitHub account first.")
         return _start_github(request, userid)
     if link and action == ("unlink" if own_page else "remove"):
-        if "password" not in user_data:
+        if _is_only_login(request, user_data, github=True):
             error = "This account has no other login than GitHub."
             request.session.flash(error, "error")
         elif _form_string_value(request.POST, "github_login") != link["login"]:
@@ -2429,9 +2429,29 @@ def _apply_github_form(
     return RedirectResponse(url=request.path, status_code=303)
 
 
+def _github_opens(request: _ViewContext, username: str) -> bool:
+    app = github_login.github_app()
+    return app is not None and request.userdb.github_link(username) is not None
+
+
+def _is_only_login(
+    request: _ViewContext,
+    user_data: dict[str, Any],
+    *,
+    github: bool = False,
+    passkey_id: str | None = None,
+) -> bool:
+    """Report whether nothing but this GitHub link, or passkey, logs a user in."""
+    username = user_data["username"]
+    if "password" in user_data or (not github and _github_opens(request, username)):
+        return False
+    held = _passkey_rows(request, username) or []
+    return all(passkey["id"] == passkey_id for passkey in held)
+
+
 def _github_section(
     request: _ViewContext,
-    user_name: str,
+    user_data: dict[str, Any],
     *,
     profile: bool,
 ) -> dict[str, Any] | None:
@@ -2441,10 +2461,14 @@ def _github_section(
     it.
     """
     can_link = profile and github_login.github_app() is not None
-    link = request.userdb.github_link(user_name)
+    link = request.userdb.github_link(user_data["username"])
     if not (can_link or link):
         return None
-    return {"link": link, "can_link": can_link}
+    return {
+        "link": link,
+        "can_link": can_link,
+        "only_login": bool(link) and _is_only_login(request, user_data, github=True),
+    }
 
 
 # === Passkeys ===
@@ -2477,10 +2501,18 @@ def passkey_options(request: _ViewContext) -> Response:
     return Response(options, media_type="application/json")
 
 
-def _apply_passkey_form(request: _ViewContext, userid: str) -> RedirectResponse:
-    """Add a passkey to the user's own account, or remove one."""
+def _apply_passkey_form(
+    request: _ViewContext,
+    user_data: dict[str, Any],
+    userid: str,
+) -> RedirectResponse:
+    """Add a passkey to the user's own account, or remove one but the only login."""
     if _form_string_value(request.POST, "passkey") == "remove":
         passkey_id = _form_string_value(request.POST, "passkey_id")
+        if _is_only_login(request, user_data, passkey_id=passkey_id):
+            return _to_profile(
+                request, "This account has no other login than this passkey."
+            )
         request.userdb.remove_passkey(userid, passkey_id)
         return _to_profile(request)
     site = _passkey_site(request)
@@ -2578,7 +2610,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     if "github" in request.POST:
         return _apply_github_form(request, user_data, userid)
     if profile and "passkey" in request.POST:
-        return _apply_passkey_form(request, userid)
+        return _apply_passkey_form(request, user_data, userid)
     new_api_token = None
     if profile and "api_token" in request.POST:
         new_api_token = _apply_api_token_form(request, user_data)
@@ -2679,7 +2711,8 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             # GitHub link behind a block. An unblock revokes too: the user may have
             # been blocked outside this form.
             request.userdb.revoke_api_token(user_name)
-            request.userdb.remove_passkeys(user_name, "removed", removed_by=userid)
+            if "password" in user_data or _github_opens(request, user_name):
+                request.userdb.remove_passkeys(user_name, "removed", removed_by=userid)
             if "password" in user_data:
                 request.userdb.remove_github_link(
                     user_name,
@@ -2726,6 +2759,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     registration_time_label = (
         format_date(registration_time) if registration_time else "Unknown"
     )
+    passkey_rows = _passkey_rows(request, user_name)
     return {
         "user": user_data,
         "limit": request.userdb.get_machine_limit(user_name),
@@ -2748,8 +2782,10 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         ),
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
-        "github": _github_section(request, user_name, profile=profile),
-        "passkeys": _passkey_rows(request, user_name),
+        "github": _github_section(request, user_data, profile=profile),
+        "passkeys": passkey_rows,
+        "passkey_is_only_login": bool(passkey_rows)
+        and _is_only_login(request, user_data, passkey_id=passkey_rows[0]["id"]),
         "passkey_name_max_length": PASSKEY_NAME_MAX_LENGTH,
         "confirmed": confirmed,
     }
