@@ -730,8 +730,9 @@ window loses its hold on it, so it cannot replace GitHub's page with the one
 that authorizes an app of its own.
 
 A logout ends the session here and not the one at GitHub, so the next "Login
-with GitHub" in that browser can pass without a question. A logout at GitHub
-ends no session here.
+with GitHub" in that browser can pass without a question. A logout at GitHub,
+or a revocation of the app's authorization there, ends no session here and
+leaves the link. Unlinking the account ends its sessions.
 
 ### Registration with GitHub
 
