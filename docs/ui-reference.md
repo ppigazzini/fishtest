@@ -660,7 +660,7 @@ page metadata.
 | Password, on `/login` | the password | page routes and `/api`, with all the user's rights | 400 days with Remember me, 30 without | a password change |
 | [GitHub](#github-login), on `/login` | the linked GitHub account | the same | 400 days with Remember me, 30 without | a password change, the end of the link, a new client secret |
 | [API token](#api-tokens) | the token | `/api` and `/mcp`, by its scope | the lifetime chosen for it | a password change, a block, a revocation |
-| Password in the request body | the password | the worker endpoints | one request | -- |
+| Password in the request body | the password, or an API token of the `write` scope | the worker endpoints | one request | -- |
 
 Each pathway refuses a blocked and a pending user. The password is asked again
 to change it, to create or revoke a token, and to link or unlink a GitHub

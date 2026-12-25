@@ -37,19 +37,21 @@ web UI and external tools, which need a login or an API token for some reads.
 ## Authentication
 
 Every worker endpoint reads the credentials from the POST body: `password` at
-the top level and `username` inside `worker_info`. `UserDb.authenticate()`
-checks them.
+the top level and `username` inside `worker_info`. The `password` is the one of
+the account, or an [API token](#api-tokens) of the user with the `write` scope.
+`UserDb.authenticate_worker()` checks them.
 
 - Wrong credentials: HTTP 401,
   `{"error": "/api/<endpoint>: Invalid username or password.", "duration": N}`.
-  A blocked or pending account gets a message naming its state.
+  A blocked or pending account gets a message naming its state, and a token of
+  the `read` scope one naming the scope.
 - An account that failed `FAILED_LOGIN_BURST` times from the client's address:
   HTTP 429 with `Retry-After`, before the password is compared; the count is
   the one the login page keeps (see the UI reference, "Login flow").
 - A body that is not JSON: HTTP 400.
-- Each instance keeps a user for two minutes, so the old password, or the one of
-  a user blocked since, passes that long on the instances that did not make the
-  change. A new password passes at once.
+- Each instance keeps a user and a token for two minutes, so the old password, a
+  revoked token, or the ones of a user blocked since, pass that long on the
+  instances that did not make the change. A new password or token passes at once.
 
 ## Protocol lifecycle
 
@@ -152,7 +154,7 @@ Every other worker endpoint validates the whole body against `api_schema`:
 
 | Field | Required | Content |
 |---|---|---|
-| `password` | yes | the account password |
+| `password` | yes | the account password, or an API token of the `write` scope |
 | `worker_info` | yes | the worker description below, every key required, no other key |
 | `run_id` | no | the run, 24 hexadecimal digits |
 | `task_id` | no | the task's index in the run; requires `run_id` |
@@ -351,7 +353,7 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
   | Scope | Allows |
   |---|---|
   | `read` | the requests in this section that need a login, and the [MCP endpoint](mcp.md#authentication) |
-  | `write` | the requests that change data, such as [`POST /api/upload_net/{name}`](#post-apiupload_netname) |
+  | `write` | the requests that change data, such as [`POST /api/upload_net/{name}`](#post-apiupload_netname), and the [worker endpoints](#authentication) |
   | `admin` | the requests that need an approver |
 
 - A token on a request that needs a higher scope returns HTTP 403 with
@@ -386,8 +388,9 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
   [`POST /api/revoke_token`](#post-apirevoke_token). A token found in a public
   place, such as a published script, is ended this way.
 - Only the endpoints in this section and the
-  [MCP endpoint](mcp.md#authentication) accept a token. Web pages and worker
-  endpoints do not.
+  [MCP endpoint](mcp.md#authentication) accept a token in the header. A worker
+  endpoint takes it in the `password` field of the body, and a web page takes
+  none.
 - A token in a query string is ignored.
 - An unknown, expired, or revoked token, or the token of a blocked or pending
   user, counts as no credential: public requests are served and the rest return

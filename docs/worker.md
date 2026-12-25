@@ -189,6 +189,10 @@ written back to `fishtest.cfg`, so it persists to later starts.
 
 Usage: `python worker.py [USERNAME PASSWORD] [OPTIONS]`
 
+`PASSWORD`, like `password` in `fishtest.cfg`, is the account password or an
+[API token](api-reference.md#api-tokens) of the `write` scope. The worker stops
+when the token expires.
+
 Each flag defaults to the value in `fishtest.cfg`; the defaults below are
 those of a first start.
 

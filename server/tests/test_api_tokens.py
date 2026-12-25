@@ -551,8 +551,8 @@ class TestApiTokenRequests(_TokenTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["location"].startswith("/login?next="))
 
-    def test_token_does_not_work_for_a_worker_call(self):
-        # Worker calls authenticate with the password in the body.
+    def test_token_in_the_header_does_not_work_for_a_worker_call(self):
+        # Worker calls authenticate with the body.
         headers = self.bearer(self.create_token())
         body = {
             "worker_info": {"username": self.username},
@@ -567,6 +567,72 @@ class TestApiTokenRequests(_TokenTestCase):
         body["password"] = self.password
         response = self.client.post("/api/request_version", json=body)
         self.assertEqual(response.status_code, 200)
+
+
+class TestApiTokenOfAWorker(_TokenTestCase):
+    """A worker sends an API token in place of its password."""
+
+    def call(self, password, username=None):
+        response = self.client.post(
+            "/api/request_version",
+            json={
+                "worker_info": {"username": username or self.username},
+                "password": password,
+            },
+        )
+        return response.status_code, response.json().get("error", "")
+
+    def test_a_write_or_an_admin_token_is_accepted(self):
+        self.set_approver(self.username, approver=True)
+        for scope in ("write", "admin"):
+            with self.subTest(scope=scope):
+                self.assertEqual(self.call(self.create_token(scope=scope)), (200, ""))
+        self.assertIsNotNone(self.stored(scope="write")["last_used_at"])
+        self.assertEqual(self.call(self.password), (200, ""))
+
+    def test_a_read_token_is_refused_with_the_scope_it_has(self):
+        status, error = self.call(self.create_token())
+        self.assertEqual(status, 401)
+        self.assertIn("has the read scope, not write", error)
+
+    def test_the_token_of_another_user_is_refused(self):
+        other = "TokenWorkerOther"
+        test_support.ensure_active_user(self.userdb, other)
+        self.addCleanup(self.userdb.users.delete_many, {"username": other})
+        token = self.create_token(other, "write")
+        self.assertEqual(self.call(token, other)[0], 200)
+        with patch("builtins.print") as log:
+            status, error = self.call(token)
+        self.assertEqual(status, 401)
+        self.assertIn("Invalid username or password.", error)
+        self.assertNotIn(token, str(log.call_args_list))
+
+    def test_a_token_that_ended_is_refused(self):
+        for end in (
+            lambda _: self.userdb.revoke_api_token(self.username),
+            self.userdb.revoke_presented_api_token,
+            lambda _: self.create_token(scope="write"),
+        ):
+            token = self.create_token(scope="write")
+            self.assertEqual(self.call(token)[0], 200)
+            end(token)
+            self.assertEqual(self.call(token)[0], 401)
+
+    def test_a_refused_token_counts_as_no_failed_login(self):
+        token = self.create_token(scope="write")
+        self.userdb.revoke_api_token(self.username)
+        for _ in range(FAILED_LOGIN_BURST + 1):
+            self.assertEqual(self.call(token)[0], 401)
+        self.assertEqual(self.call(self.password)[0], 200)
+
+    def test_calls_in_a_row_read_the_token_once(self):
+        token = self.create_token(scope="write")
+        with patch.object(
+            self.userdb, "api_token_grant", wraps=self.userdb.api_token_grant
+        ) as grant:
+            for _ in range(3):
+                self.assertEqual(self.call(token)[0], 200)
+        grant.assert_called_once()
 
 
 class TestApiTokenRevocationByHolder(_TokenTestCase):

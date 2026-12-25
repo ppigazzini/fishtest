@@ -231,6 +231,7 @@ class UserDb:
         self.get_pending.cache_clear()
         self.find_by_username.cache_clear()
         self.get_usernames.cache_clear()
+        self._worker_token_grant.cache_clear()
 
     @lru_cache(
         expiration=120, refresh=False, filter=lambda f, args, kw, val: val is not None
@@ -285,6 +286,35 @@ class UserDb:
             "username": username,
             "authenticated": True,
         }
+
+    def authenticate_worker(self, username, password, address):
+        """Check what a worker sends as its password: the password or a token.
+
+        The token needs the `write` scope and is the user's own. Both checks take
+        an answer up to two minutes old.
+        """
+        if not is_api_token(password):
+            return self.authenticate(username, password, address, cached=True)
+        grant = self._worker_token_grant(password)
+        if grant is None or grant.username != username:
+            return _login_error(
+                "Invalid username or password.",
+                "invalid_credentials",
+                f"Login failed (wrong API token): {_quoted(username)}, from: {address}",
+            )
+        if grant.scope not in API_TOKEN_SCOPES[API_TOKEN_SCOPES.index("write") :]:
+            return _login_error(
+                f"This API token has the {grant.scope} scope, not write.",
+                "insufficient_scope",
+                f"Login failed (token scope): {_quoted(username)}, from: {address}",
+            )
+        return {"username": username, "authenticated": True}
+
+    @lru_cache(
+        expiration=120, refresh=False, filter=lambda f, args, kw, val: val is not None
+    )
+    def _worker_token_grant(self, token):
+        return self.api_token_grant(token)
 
     def authenticate_github(self, account, address):
         """Return the user a GitHub account is linked to, or an error and its code.
@@ -349,6 +379,7 @@ class UserDb:
             record,
             upsert=True,
         )
+        self._worker_token_grant.cache_clear()
         print(f"API token created for user: {username}, scope: {scope}", flush=True)
         return token
 
@@ -363,6 +394,7 @@ class UserDb:
             query["scope"] = scope
         # delete_many: without the unique index, concurrent creates can leave two.
         deleted = self.api_tokens.delete_many(query).deleted_count
+        self._worker_token_grant.cache_clear()
         if deleted:
             of = f", scope: {scope}" if scope is not None else ""
             by = f", by: {revoked_by}" if revoked_by else ""
@@ -381,6 +413,7 @@ class UserDb:
         )
         if record is None:
             return False
+        self._worker_token_grant.cache_clear()
         print(
             "API token revoked by a holder for user: "
             f"{record['username']}, scope: {record['scope']}",
