@@ -71,7 +71,6 @@ from fishtest.http.settings import (
     FINISHED_FILTER_MAX_COUNT_ANON,
     NNS_MAX_ALL,
     NNS_PAGE_SIZE,
-    SESSION_MAX_AGE_SECONDS,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
     TASKS_MAX_ALL,
     TASKS_PAGE_SIZE,
@@ -2235,7 +2234,7 @@ def _github_log_in(
         request,
         token["username"],
         token["password"],
-        max_age=SESSION_MAX_AGE_SECONDS if remember_me else None,
+        max_age=SESSION_REMEMBER_ME_MAX_AGE_SECONDS if remember_me else None,
         link_stamp=github_stamp(token["link_id"], app.client_secret),
     )
     request.userdb.log_login(token["username"], "github", request.remote_addr)
