@@ -949,6 +949,14 @@ The page shows the code once, when it is created. The code ends when it is used,
 when the password changes, on `/user` or by a write to the database, when an
 approver blocks or unblocks the user, and when the user is removed.
 
+An approver creates a code on the page of a user who has none left, and sends it to
+who proved to be that user. It replaces the user's own, ends after
+`APPROVER_RECOVERY_CODE_HOURS` (`constants.py`), and is no login that lets the user
+remove the last other one. The event log names the approver and the user, as an
+`accept_user` event with the message "recovery code created". No approver creates
+one for another approver, nor for a blocked or pending user: only a write to the
+database lets an approver back in.
+
 ### Access control
 
 - `ensure_logged_in(request)` checks `session["user"]`. If absent, redirects

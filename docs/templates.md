@@ -956,6 +956,8 @@ Rendered structure:
 | `passkey_name_max_length` | int |
 | `recovery_code` | dict, the stored record with `created_at`, or `None` |
 | `new_recovery_code` | string, or `None` except in the response that created it |
+| `can_be_let_in` | bool, whether the page offers an approver to create a recovery code for this user |
+| `approver_recovery_code_hours` | int, the lifetime of that code |
 | `new_api_token` | string, or `None` except in the response that created it |
 | `new_api_token_scope` | string, the scope of `new_api_token`, or `None` without one |
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |

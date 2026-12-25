@@ -2,6 +2,7 @@
 import re
 import threading
 import time
+from datetime import datetime, timedelta
 from unittest import mock
 
 import test_support
@@ -9,6 +10,7 @@ from test_confirmation import CONFIRM_FIRST
 from test_passkey_pages import NoPasswordTestCase, PasskeyPageTestCase
 
 from fishtest import passkeys, userdb
+from fishtest.constants import APPROVER_RECOVERY_CODE_HOURS
 from fishtest.http.cookie_session import AUTHENTICATED_AT_KEY
 from fishtest.http.settings import (
     CONFIRMATION_SECONDS,
@@ -187,14 +189,10 @@ class TestRecoveryCode(RecoveryMixin, PasskeyPageTestCase):
         self.add()
         self.assertIn("Create a recovery code", self.page())
 
-    def test_an_approver_sees_none_of_it(self):
+    def test_a_block_ends_it(self):
         approver = self.make_other(approver=True)
         self.create()
         url = f"/user/{self.username}"
-        self.assertNotIn("ecovery code", self.page(url, approver))
-        before = self.code_record()
-        self.post(url, approver, recovery_code="create")
-        self.assertEqual(self.code_record(), before)
         self.post(url, approver, user=self.username, blocked="1")
         self.assertIsNone(self.code_record())
 
@@ -225,6 +223,98 @@ class TestRecoveryCode(RecoveryMixin, PasskeyPageTestCase):
         form = {"username": self.username, "recovery_code": code}
         self.assertEqual(self.visitor.post(URL, data=form).status_code, 403)
         self.assertIsNotNone(self.code_record())
+
+
+class TestApproverLetsUserIn(RecoveryMixin, NoPasswordTestCase):
+    def setUp(self):
+        super().setUp()
+        self.approver = self.make_other(approver=True)
+        self.url = f"/user/{self.username}"
+        self.addCleanup(self.actions.delete_many, {"user": self.username})
+        self.before = self.actions.count_documents({"user": self.username})
+
+    @property
+    def actions(self):
+        return self.rundb.db["actions"]
+
+    def new_code(self):
+        response = self.post(self.url, self.approver, recovery_code="create")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return re.search(r'id="new-recovery-code"[^>]*>([^<]+)<', response.text)
+
+    def test_a_user_comes_back(self):
+        self.assertIn("proved to be", self.page(self.url, self.approver))
+        with mock.patch("builtins.print") as log:
+            code = self.new_code()[1]
+        self.assertIn(f"by: {self.other}", str(log.call_args_list))
+        self.assertNotIn(code, str(log.call_args_list))
+        action = self.actions.find_one({"user": self.username}, sort=[("_id", -1)])
+        self.assertEqual(
+            (action["action"], action["username"], action["message"]),
+            ("accept_user", self.other, "recovery code created"),
+        )
+        self.assertNotIn(code, self.page(self.url, self.approver))
+        self.assertEqual(self.log_in(code).status_code, 303)
+        self.assertTrue(self.opens(self.visitor))
+
+    def test_it_ends_after_a_day(self):
+        code = self.new_code()[1]
+        age = timedelta(hours=APPROVER_RECOVERY_CODE_HOURS)
+        now = self.code_record()["created_at"]
+        for later, valid in ((age - timedelta(minutes=1), True), (age, False)):
+            with (
+                self.subTest(later=later),
+                mock.patch.object(userdb, "datetime", wraps=datetime) as clock,
+            ):
+                clock.now.return_value = now + later
+                self.assertIs(self.code_record() is not None, valid)
+        self.assert_refused(self.log_in(code))
+
+    def test_it_is_no_login_the_user_keeps(self):
+        self.new_code()
+        page = self.page()
+        self.assertIn("so it stays linked", page)
+        self.assertIn("You have none.", page)
+        self.unlink()
+        self.assertTrue(self.linked())
+
+    def test_whom_an_approver_lets_in(self):
+        for fields in (
+            {"groups": ["group:approvers"]},
+            {"blocked": True},
+            {"pending": True},
+        ):
+            with self.subTest(fields=fields):
+                query = {"username": self.username}
+                before = self.userdb.users.find_one(query)
+                self.userdb.users.update_one(query, {"$set": fields})
+                self.userdb.clear_cache()
+                page = self.page(self.url, self.approver)
+                self.assertNotIn('id="recovery-code"', page)
+                self.assertIsNone(self.new_code())
+                self.assertIsNone(self.code_record())
+                self.userdb.users.replace_one(query, before)
+                self.userdb.clear_cache()
+        actions = self.actions.count_documents({"user": self.username})
+        self.assertEqual(actions, self.before)
+
+    def test_who_lets_a_user_in(self):
+        self.userdb.users.update_one({"username": self.other}, {"$set": {"groups": []}})
+        self.userdb.clear_cache()
+        response = self.post(self.url, self.approver, recovery_code="create")
+        self.assertEqual(response.status_code, 302)
+        self.assertIsNone(self.code_record())
+
+    def test_a_session_alone_lets_nobody_in(self):
+        session = self.session(self.approver)
+        login_time = session[AUTHENTICATED_AT_KEY] - CONFIRMATION_SECONDS
+        test_support.set_session(
+            self.approver, {**session, AUTHENTICATED_AT_KEY: login_time}
+        )
+        response = self.post(self.url, self.approver, recovery_code="create")
+        self.assertIn("/login/confirm", response.headers["location"])
+        self.assertIsNone(self.code_record())
 
 
 class TestOnlyWayBack(RecoveryMixin, NoPasswordTestCase):
