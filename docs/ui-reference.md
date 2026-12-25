@@ -401,6 +401,7 @@ Cookie ownership is split intentionally:
 | `authenticated_at` | int | Epoch time of the login |
 | `confirmed_at` | int | Epoch time of the last [confirmation](#confirmation-of-a-change) |
 | `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
+| `passkey_stamp` | string | Stamp of the passkey of a passkey login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
 | `github_pending` | string | Key of the GitHub account that waits for its user |
 | `passkey_challenge` | dict | The challenge a device has to answer, its use and its end |
@@ -440,8 +441,11 @@ the link and with a new client secret, and counts as logged out while the server
 lacks the settings of the GitHub App. A later link of the same GitHub account
 has a new id and brings no session back.
 
+A passkey login lasts as long too. It stamps the session with the password and
+with an HMAC of the id of the passkey, and ends with the passkey.
+
 Every request with a logged-in session compares the stamps with the current
-password and link in the database, so a change reaches every instance at once. A
+password, link and passkeys in the database, so a change reaches every instance at once. A
 session that does not match, or is past its lifetime, counts as logged out:
 
 - On page routes, `ClearInvalidSessionMiddleware` empties it, and the request
@@ -882,10 +886,20 @@ devices as "Synced". A browser without the functions of WebAuthn Level 3 shows n
 form to add one. An approver sees the passkeys of a user, and a block or an
 unblock removes them.
 
-The page asks for the options at the click: `POST /login/passkey/options` stores a
-challenge in the session and returns the options as JSON, or 403 without a login
-and a confirmation, and 404 on another host name than that of `FISHTEST_URL`. The
+"Login with a passkey" on `/login` asks for no username: the device shows the
+accounts it holds, and the signed answer names the user. The site refuses the
+users the [other logins](#session-validity) refuse, and takes the choice of
+Remember me. A signature cannot be guessed, and a refused one names no user, so
+the limit of failed passwords does not count it.
+
+A page asks for the options at the click: `POST /login/passkey/options` stores a
+challenge in the session and returns the options as JSON. Those of a login are the
+same for every visitor. Those to add a passkey need a login and a confirmation, or
+the answer is 403. On another host name than that of `FISHTEST_URL` it is 404. The
 form then posts the answer of the device.
+
+The server log has a line for each login with a passkey, and for each refusal with
+its reason. It holds no challenge and no answer.
 
 A passkey whose count of signatures does not grow can be a copy or a faulty
 device. The server accepts it and writes a line to the log.

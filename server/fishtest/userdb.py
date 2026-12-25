@@ -24,6 +24,8 @@ from fishtest.constants import (
 from fishtest.github_login import github_app
 from fishtest.http.cookie_session import (
     GITHUB_STAMP_KEY,
+    PASSKEY_STAMP_KEY,
+    session_matches_a_passkey,
     session_matches_github_link,
     session_matches_password,
     session_seconds_left,
@@ -356,6 +358,28 @@ class UserDb:
             "link_id": link["link_id"],
         }
 
+    def authenticate_passkey(self, site, session_data, answer, address):
+        """Return the user whose passkey answered the challenge, or an error.
+
+        The challenge is in the session. The user comes with the password and the
+        id of the passkey, which stamp the new session.
+        """
+        try:
+            pending = passkeys.take_challenge(session_data, "login")
+            user, passkey = self.prove_passkey(site, pending, answer)
+        except passkeys.PasskeyError as e:
+            return _login_error(
+                "The passkey was not accepted. Try again, or log in another way.",
+                "invalid_credentials",
+                f"Login failed (passkey: {e}), from: {address}",
+            )
+        return _account_state_error(user, address) or {
+            "username": user["username"],
+            "authenticated": True,
+            "password": user.get("password", ""),
+            "passkey_id": passkey["_id"],
+        }
+
     def log_login(self, username, method, address):
         """Write a login on a page to the server log."""
         print(
@@ -458,7 +482,8 @@ class UserDb:
 
         A session without a stamp fails this, so it cannot outlive a password change
         that happened before its next use. The session of a GitHub login also needs
-        its link, and the settings of the GitHub App.
+        its link, and the settings of the GitHub App; the one of a passkey needs the
+        passkey.
         """
         if not session_seconds_left(session_data):
             return False
@@ -469,6 +494,9 @@ class UserDb:
             session_data, username, user.get("password", "")
         ):
             return False
+        if PASSKEY_STAMP_KEY in session_data:
+            held = self.passkeys.find({"user_id": user["_id"]}, {"_id": 1})
+            return session_matches_a_passkey(session_data, (key["_id"] for key in held))
         if GITHUB_STAMP_KEY not in session_data:
             return True
         app = github_app()

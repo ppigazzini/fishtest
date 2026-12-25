@@ -80,7 +80,18 @@
       </p>
     </form>
   {% endif %}
+
+  {% if with_passkey is defined and with_passkey %}
+    <form id="passkey_login_form" method="POST" data-passkey="login" class="mt-3 d-none">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="passkey_answer">
+      <button type="submit" class="btn btn-secondary w-100">
+        Login with a passkey
+      </button>
+    </form>
+  {% endif %}
 </div>
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>
+<script src="{{ static_url('fishtest:static/js/passkeys.js') }}"></script>
 {% endblock %}

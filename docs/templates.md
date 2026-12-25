@@ -162,6 +162,7 @@ Current examples:
 
 - `contributors.html.j2` -> `static/js/contributors.js`
 - `tests.html.j2` -> `static/js/tests_homepage.js`
+- `login.html.j2` -> `static/js/passkeys.js`
 - `user.html.j2` -> `static/js/github_unlink.js`, `static/js/passkeys.js`, and in
   profile mode `static/js/user_profile.js`
 
@@ -431,6 +432,7 @@ Included as a partial within run display templates.
 | `remember_me_checked` | bool | Initial checked state for the Remember me checkbox |
 | `remember_me_cookie_name` | string | UI-state cookie name mirrored by shared application JS |
 | `github_next` | string, `None` or absent | Path a GitHub login leads to; without it the page has no GitHub button |
+| `with_passkey` | bool or absent | Whether a passkey works on this host; without it the page has no passkey button |
 
 Behavior notes:
 

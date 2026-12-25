@@ -20,7 +20,6 @@ from starlette.requests import Request
 
 from fishtest.http.cookie_session import (
     AUTHENTICATED_AT_KEY,
-    GITHUB_STAMP_KEY,
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
@@ -341,15 +340,15 @@ def start_session(
     password: str,
     *,
     max_age: int | None = None,
-    link_stamp: str | None = None,
+    stamps: Mapping[str, str] | None = None,
 ) -> None:
     """Log a user in with a new session, which keeps nothing of the one before.
 
     Whoever knew the session of the anonymous visitor, its CSRF token included,
     learns nothing of the user's. The password stamps the session, which ends
     when the password changes. `max_age` is the lifetime of a Remember me
-    login, whose cookie outlives the browser. `link_stamp` marks a GitHub login,
-    whose session ends with the link too.
+    login, whose cookie outlives the browser. `stamps` marks the login of a
+    GitHub account or a passkey, whose session ends with it too.
     """
     session_data = _resolve_session_data(request.session)
     if session_data is not None:
@@ -357,8 +356,7 @@ def start_session(
         session_data["user"] = username
         session_data[SESSION_STAMP_KEY] = password_stamp(username, password)
         session_data[AUTHENTICATED_AT_KEY] = int(time.time())
-        if link_stamp is not None:
-            session_data[GITHUB_STAMP_KEY] = link_stamp
+        session_data.update(stamps or {})
         if max_age is not None:
             session_data["remember_max_age"] = max_age
     request.remember = max_age is not None

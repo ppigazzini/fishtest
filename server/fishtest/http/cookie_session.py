@@ -24,7 +24,7 @@ from fishtest.http.settings import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from starlette.requests import Request
 
@@ -37,6 +37,7 @@ SESSION_STAMP_KEY: Final[str] = "password_stamp"
 AUTHENTICATED_AT_KEY: Final[str] = "authenticated_at"
 CONFIRMED_AT_KEY: Final[str] = "confirmed_at"
 GITHUB_STAMP_KEY: Final[str] = "github_stamp"
+PASSKEY_STAMP_KEY: Final[str] = "passkey_stamp"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
 INSECURE_DEV_ENV: Final[str] = "FISHTEST_INSECURE_DEV"
 # The shortest cookie signing secret outside development mode.
@@ -138,6 +139,26 @@ def session_matches_github_link(
     return hmac.compare_digest(
         stamp.encode(),
         github_stamp(link_id, client_secret).encode(),
+    )
+
+
+def passkey_stamp(passkey_id: str) -> str:
+    """Return the mark of a passkey, whose own id can be too long for a cookie."""
+    key = _derived_key("fishtest passkey stamp")
+    return hmac.new(key, passkey_id.encode(), hashlib.sha256).hexdigest()
+
+
+def session_matches_a_passkey(
+    session_data: Mapping[str, object],
+    passkey_ids: Iterable[str],
+) -> bool:
+    """Return whether one of these passkeys made the session."""
+    stamp = session_data.get(PASSKEY_STAMP_KEY)
+    if not isinstance(stamp, str):
+        return False
+    return any(
+        hmac.compare_digest(stamp.encode(), passkey_stamp(passkey_id).encode())
+        for passkey_id in passkey_ids
     )
 
 
@@ -282,6 +303,7 @@ __all__ = [
     "GITHUB_STAMP_KEY",
     "HOST_ONLY_SESSION_COOKIE_NAME",
     "INSECURE_DEV_ENV",
+    "PASSKEY_STAMP_KEY",
     "SESSION_COOKIE_NAME",
     "SESSION_STAMP_KEY",
     "CookieSession",
@@ -292,7 +314,9 @@ __all__ = [
     "load_session",
     "mark_session_force_clear",
     "mark_session_max_age",
+    "passkey_stamp",
     "password_stamp",
+    "session_matches_a_passkey",
     "session_is_confirmed",
     "session_matches_github_link",
     "session_matches_password",

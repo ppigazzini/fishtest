@@ -44,10 +44,12 @@ from fishtest.http.boundary import (
 from fishtest.http.cookie_session import (
     CONFIRMED_AT_KEY,
     GITHUB_STAMP_KEY,
+    PASSKEY_STAMP_KEY,
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
     github_stamp,
+    passkey_stamp,
     password_stamp,
     session_is_confirmed,
 )
@@ -896,7 +898,10 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     )
     remember_me_checked = _login_remember_me_checked(request)
 
-    if request.method == "POST":
+    if "passkey_answer" in request.POST:
+        if _passkey_log_in(request, remember_me=remember_me_checked):
+            return RedirectResponse(url=next_page, status_code=302)
+    elif request.method == "POST":
         remember_me_checked = _login_remember_me_checked_from_form(request.POST)
         _set_login_remember_me_cookie(
             request,
@@ -925,9 +930,35 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
         request.session.flash(_login_error_message(token), "error")
     return {
         "github_next": next_page if github_login.github_app() else None,
+        "with_passkey": _passkey_site(request) is not None,
         "remember_me_checked": remember_me_checked,
         "remember_me_cookie_name": LOGIN_REMEMBER_ME_COOKIE_NAME,
     }
+
+
+def _passkey_log_in(request: _ViewContext, *, remember_me: bool) -> bool:
+    """Log in the user whose passkey answered, or say why not."""
+    site = _passkey_site(request)
+    if site is None:
+        raise StarletteHTTPException(status_code=404)
+    token = request.userdb.authenticate_passkey(
+        site,
+        request.session.data,
+        _form_string_value(request.POST, "passkey_answer"),
+        request.remote_addr,
+    )
+    if "error" in token:
+        request.session.flash(_login_error_message(token), "error")
+        return False
+    start_session(
+        request,
+        token["username"],
+        token["password"],
+        max_age=SESSION_REMEMBER_ME_MAX_AGE_SECONDS if remember_me else None,
+        stamps={PASSKEY_STAMP_KEY: passkey_stamp(token["passkey_id"])},
+    )
+    request.userdb.log_login(token["username"], "passkey", request.remote_addr)
+    return True
 
 
 def logout(request: _ViewContext) -> RedirectResponse:
@@ -2301,7 +2332,7 @@ def _github_log_in(
         token["username"],
         token["password"],
         max_age=SESSION_REMEMBER_ME_MAX_AGE_SECONDS if remember_me else None,
-        link_stamp=github_stamp(token["link_id"], app.client_secret),
+        stamps={GITHUB_STAMP_KEY: github_stamp(token["link_id"], app.client_secret)},
     )
     request.userdb.log_login(token["username"], "github", request.remote_addr)
     return RedirectResponse(url=next_page, status_code=303)
@@ -2416,15 +2447,15 @@ def passkey_options(request: _ViewContext) -> Response:
     site = _passkey_site(request)
     if site is None:
         raise StarletteHTTPException(status_code=404)
+    session_data = request.session.data
     userid = request.authenticated_userid
-    if not userid or not session_is_confirmed(request.session.data):
+    if _form_string_value(request.POST, "use") == "login":
+        options = passkeys.options_to_prove(session_data, site, "login")
+    elif userid and session_is_confirmed(session_data):
+        held = request.userdb.get_passkeys(userid, site)
+        options = passkeys.options_to_add(session_data, site, userid, held)
+    else:
         raise StarletteHTTPException(status_code=403)
-    options = passkeys.options_to_add(
-        request.session.data,
-        site,
-        userid,
-        request.userdb.get_passkeys(userid, site),
-    )
     return Response(options, media_type="application/json")
 
 
@@ -2598,6 +2629,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                     new_password,
                 )
                 request.session.data.pop(GITHUB_STAMP_KEY, None)
+                request.session.data.pop(PASSKEY_STAMP_KEY, None)
             return _to_profile(request)
         elif "blocked" in request.POST and request.POST["blocked"].isdigit():
             user_data["blocked"] = bool(int(request.POST["blocked"]))

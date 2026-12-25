@@ -24,6 +24,7 @@ from fishtest.http.cookie_session import (
     DEFAULT_SAMESITE,
     GITHUB_STAMP_KEY,
     HOST_ONLY_SESSION_COOKIE_NAME,
+    PASSKEY_STAMP_KEY,
     SESSION_COOKIE_NAME,
     SESSION_STAMP_KEY,
     session_seconds_left,
@@ -319,8 +320,9 @@ def _enforce_size_limit(
         "user",
         SESSION_STAMP_KEY,
         AUTHENTICATED_AT_KEY,
-        # Without it a GitHub session would pass as one of the password.
+        # Without them another session would pass as one of the password.
         GITHUB_STAMP_KEY,
+        PASSKEY_STAMP_KEY,
         "csrf_token",
         "created_at",
         "updated_at",
