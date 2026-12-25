@@ -504,6 +504,7 @@ class TestLink(GitHubTestCase):
         self.assertEqual(
             response.headers["content-security-policy"], "frame-ancestors 'none'"
         )
+        self.assertEqual(response.headers["cross-origin-opener-policy"], "same-origin")
         self.assertEqual(self.confirm().headers["location"], "/user")
         link = self.stored()
         self.assertEqual((link["_id"], link["login"]), (1, "octocat"))
@@ -998,6 +999,19 @@ class TestLogin(GitHubTestCase):
         self.assertEqual(response.status_code, 403)
         # The login page a 403 shows posts to its own address, and has no button.
         self.assertNotIn("Login with GitHub", response.text)
+
+    def test_a_site_that_opened_the_page_loses_the_window(self):
+        for client, url in (
+            (self.visitor, "/login"),
+            (self.visitor, "/signup"),
+            (self.client, "/user"),
+        ):
+            with self.subTest(url=url):
+                headers = client.get(url).headers
+                # Browsers ignore the header when it comes twice.
+                self.assertEqual(
+                    headers.get_list("cross-origin-opener-policy"), ["same-origin"]
+                )
 
     def test_the_button_names_what_the_site_reads(self):
         for url, label in (

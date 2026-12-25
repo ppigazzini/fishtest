@@ -725,6 +725,11 @@ login then opens `/user`, where the account can be linked. Failed passwords
 count against no GitHub login. Every answer of the callback is a redirect to an
 address without the code of GitHub.
 
+`/login`, `/signup`, `/user` and `/login/github/link` send
+`Cross-Origin-Opener-Policy: same-origin`. A site that opened one of them in a
+window loses its hold on it, so it cannot replace GitHub's page with the one
+that authorizes an app of its own.
+
 A logout ends the session here and not the one at GitHub, so the next "Login
 with GitHub" in that browser can pass without a question. A logout at GitHub
 ends no session here.

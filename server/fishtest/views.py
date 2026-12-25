@@ -161,6 +161,7 @@ from fishtest.views_helpers import (
     FRAGMENT_REQUEST_HEADERS,
     _anonymous_list_snapshot,
     _append_no_store_headers,
+    _append_opener_policy_header,
     _append_vary_header,
     _apply_response_headers,
     _build_query_string,
@@ -878,6 +879,7 @@ def _login_error_message(token: dict[str, Any]) -> str:
 
 def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     _append_no_store_headers(request)
+    _append_opener_policy_header(request)
     userid = request.authenticated_userid
     if userid:
         return home(request)
@@ -936,6 +938,7 @@ def logout(request: _ViewContext) -> RedirectResponse:
 
 def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
     _append_no_store_headers(request)
+    _append_opener_policy_header(request)
     recaptcha_site_key = os.environ.get(
         "FISHTEST_CAPTCHA_SITE_KEY",
         DEFAULT_RECAPTCHA_SITE_KEY,
@@ -2254,6 +2257,7 @@ def _pending_github_account(
 def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     """Name the GitHub account and link it once the user gives the password."""
     _append_no_store_headers(request)
+    _append_opener_policy_header(request)
     # A page that takes a password for a binding stays out of any frame.
     request.response_headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     _github_app()
@@ -2331,6 +2335,7 @@ def _github_section(
 
 def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
     _append_no_store_headers(request)
+    _append_opener_policy_header(request)
     userid = ensure_logged_in(request)
     if isinstance(userid, RedirectResponse):
         return userid
