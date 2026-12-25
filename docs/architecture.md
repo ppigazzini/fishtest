@@ -42,6 +42,7 @@ server/
 |   |-- spsa_handler.py      -- SPSA worker orchestration, request/update flow, history buffering
 |   |-- github_api.py        -- GitHub integration (commit metadata, branch resolution)
 |   |-- github_login.py      -- GitHub account of a browser (OAuth code flow with PKCE)
+|   |-- passkeys.py          -- What the site asks of a passkey (WebAuthn) and accepts
 |   |-- util.py              -- Shared utilities (formatting, validation helpers)
 |   |-- constants.py         -- Shared constants (supported compilers and architectures)
 |   |-- __init__.py          -- Minimal package init

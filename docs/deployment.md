@@ -462,6 +462,13 @@ Without the indexes a user can end up with two links, and expired documents stay
 in the second collection. A GitHub account is linked to one user with or without
 them, because its id is the key of the link.
 
+Passkeys use one more. Without its index each look for the passkeys of a user
+scans the collection:
+
+```bash
+.venv/bin/python utils/create_indexes.py passkeys
+```
+
 ## MongoDB hardening
 
 Fishtest runs no server-side JavaScript, so disable it in `mongod.conf`. Any

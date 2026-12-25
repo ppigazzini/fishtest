@@ -74,6 +74,8 @@ from valgebra import (
 import fishtest.stats.stat_util
 from fishtest.constants import (
     API_TOKEN_SCOPES,
+    PASSKEY_CHALLENGES_KEPT,
+    PASSKEY_NAME_MAX_LENGTH,
     PASSWORD_MAX_LENGTH,
     VALID_USERNAME_PATTERN,
     supported_arches,
@@ -461,6 +463,28 @@ github_pending_link_schema = Validator(
         # None for a visitor who signs up.
         "user_id": ObjectId | None,
         "expires_at": datetime_utc,
+    }
+)
+
+# A passkey of a user. The id of the credential is the key, so no second user can
+# register it. Binary values are base64url, as in the JSON of a browser.
+passkey_schema = Validator(
+    {
+        "_id": Annotated[str, Regex(r"[A-Za-z0-9_-]{1,1364}")],
+        "user_id": ObjectId,
+        "user_handle": Annotated[str, Regex(r"[A-Za-z0-9_-]{86}")],
+        # The host name the passkey works on: another site of a copied database
+        # has passkeys of its own.
+        "rp_id": Annotated[str, at.MinLen(1)],
+        "public_key": bytes,
+        "algorithm": Literal["ML-DSA-65", "ML-DSA-44", "ES384", "ES256", "RS256"],
+        "sign_count": uint,
+        "synced": bool,
+        "name": Annotated[str, at.MinLen(1), at.MaxLen(PASSKEY_NAME_MAX_LENGTH)],
+        "password_bind": Annotated[str, Regex(r"[0-9a-f]{64}")],
+        "created_at": datetime_utc,
+        "last_used_at?": datetime_utc,
+        "used_challenges": Annotated[list[str], at.MaxLen(PASSKEY_CHALLENGES_KEPT)],
     }
 )
 

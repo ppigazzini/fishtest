@@ -315,7 +315,7 @@ def cleanup_users(rundb: RunDb) -> None:
         else:
             logger.info("Delete: %s", u["_id"])
             # Before the user: a link without one would hold the GitHub account.
-            rundb.userdb.forget_github(u)
+            rundb.userdb.forget_logins(u)
             rundb.userdb.users.delete_one({"_id": u["_id"]})
             # The username can be registered again.
             rundb.userdb.revoke_api_token(u["username"])
