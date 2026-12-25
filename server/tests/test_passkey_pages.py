@@ -13,8 +13,13 @@ from fishtest.http.cookie_session import (
     CONFIRMED_AT_KEY,
     GITHUB_STAMP_KEY,
     PASSKEY_STAMP_KEY,
+    SESSION_STAMP_KEY,
+    password_stamp,
 )
-from fishtest.http.settings import SESSION_REMEMBER_ME_MAX_AGE_SECONDS
+from fishtest.http.settings import (
+    CONFIRMATION_SECONDS,
+    SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
+)
 from fishtest.passkeys import PasskeySite
 
 SITE = PasskeySite("testserver", "https://testserver")
@@ -197,6 +202,108 @@ class TestAccountPage(PasskeyPageTestCase):
         session = self.session()
         self.assertEqual(len(session["github_flows"]), 3)
         self.assertIn(passkeys.CHALLENGE_KEY, session)
+
+
+class TestOnlyLogin(PasskeyPageTestCase):
+    """A user without a password, as one registered with GitHub."""
+
+    def setUp(self):
+        super().setUp()
+        self.userdb.users.update_one(
+            {"username": self.username}, {"$unset": {"password": ""}}
+        )
+        self.userdb.clear_cache()
+        self.begin_session()
+        self.link()
+
+    def begin_session(self, *, age=0):
+        """Give the client a session of the user, whose password is none."""
+        self.client = self.new_client()
+        test_support.set_session(
+            self.client,
+            {
+                "user": self.username,
+                SESSION_STAMP_KEY: password_stamp(self.username, ""),
+                AUTHENTICATED_AT_KEY: int(time.time()) - age,
+            },
+        )
+
+    def linked(self):
+        return self.userdb.github_link(self.username) is not None
+
+    def unlink(self):
+        return self.post("/user", github="unlink", github_login="octocat")
+
+    def remove(self, passkey):
+        return self.post("/user", passkey="remove", passkey_id=passkey["_id"])
+
+    def test_a_passkey_replaces_the_github_account(self):
+        self.unlink()
+        self.assertTrue(self.linked())
+        self.assertIn("so it stays linked", self.page())
+        self.add()
+        page = self.page()
+        self.assertNotIn("so it stays linked", page)
+        self.assertIn("You log in with your passkey", page)
+        self.unlink()
+        self.assertFalse(self.linked())
+        self.assertIn("It is the only login of the account, so it stays.", self.page())
+        # The device alone confirms, and the user can link another account.
+        self.begin_session(age=CONFIRMATION_SECONDS)
+        answer = self.device.get(self.options("confirm"), SITE.origin)
+        self.post("/login/confirm", passkey_answer=answer)
+        self.link()
+        self.assertTrue(self.linked())
+
+    def test_the_only_passkey_stays(self):
+        first = self.add()
+        self.unlink()
+        self.remove(first)
+        self.assertEqual(self.held(), [first])
+        self.assertIn("no other login than this passkey", self.page())
+        second = self.add(Device(), name="Second")
+        self.assertNotIn("so it stays", self.page())
+        self.remove(first)
+        self.assertEqual(self.held(), [second])
+        self.remove(second)
+        self.assertEqual(self.held(), [second])
+
+    def test_a_login_that_is_off_does_not_count(self):
+        passkey = self.add()
+        with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
+            self.remove(passkey)
+            self.assertEqual(self.held(), [passkey])
+        with mock.patch.object(passkeys, "public_url", return_value=None):
+            self.unlink()
+            self.assertTrue(self.linked())
+
+    def test_the_page_of_the_proofs_asks_for_no_password(self):
+        self.add()
+        self.unlink()
+        self.begin_session(age=CONFIRMATION_SECONDS)
+        page = self.page("/login/confirm")
+        self.assertIn("Confirm with a passkey", page)
+        self.assertNotIn('type="password"', page)
+        for password in ("", "None", self.password):
+            with self.subTest(password=password):
+                response = self.post("/login/confirm", password=password)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(CONFIRMED_AT_KEY, self.session())
+
+    def test_an_approver_leaves_one_login(self):
+        approver = self.make_other(approver=True)
+        url = f"/user/{self.username}"
+        self.add()
+        for blocked in ("1", "0"):
+            self.post(url, approver, user=self.username, blocked=blocked)
+        self.assertEqual((self.held(), self.linked()), ([], True))
+        self.begin_session()
+        passkey = self.add()
+        self.post(url, approver, github="remove", github_login="octocat")
+        self.assertFalse(self.linked())
+        for blocked in ("1", "0"):
+            self.post(url, approver, user=self.username, blocked=blocked)
+        self.assertEqual(self.held(), [passkey])
 
 
 class TestConfirmation(PasskeyPageTestCase):

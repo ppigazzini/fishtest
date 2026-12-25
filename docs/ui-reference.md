@@ -783,9 +783,9 @@ the form and waits for
 `GITHUB_PENDING_LINK_MINUTES`. The form names it, fills in the username when the
 GitHub login is a valid one, and asks for no password. The visitor types an email
 address and passes the captcha. The new user has the link from the start and no
-password: GitHub is the only login of the account, nothing on the site removes
-the link or sets a password, and a worker takes an
-[API token](api-reference.md#api-tokens).
+password, nothing on the site sets one, and a worker takes an
+[API token](api-reference.md#api-tokens). GitHub is the only login of the account
+until the user adds a [passkey](#passkeys).
 
 When the GitHub account no longer waits, another one waits than the form named,
 or the link fails, the form reports it and leaves no user.
@@ -852,8 +852,9 @@ A link ends when:
   unblocks the user;
 - the user is removed.
 
-Of a user without a password only the last one ends it, or a password written to
-the database, which then opens the account.
+Without a password the user or an approver can end the link only when a passkey
+opens the account, and a block leaves it. A password written to the database ends
+the link, and then opens the account.
 
 The end of a link ends every session a GitHub login made under it. The session
 that changes the password goes on, since it gave the password.
@@ -890,6 +891,9 @@ added and last used, and marks one that its password manager copies between
 devices as "Synced". A browser without the functions of WebAuthn Level 3 shows no
 form to add one. An approver sees the passkeys of a user, and a block or an
 unblock removes them.
+
+The only login of a user stays. Without a password or a GitHub account that logs
+the user in, the last passkey cannot be removed, and a block leaves the passkeys.
 
 "Login with a passkey" on `/login` asks for no username: the device shows the
 accounts it holds, and the signed answer names the user. The site refuses the
