@@ -275,19 +275,10 @@ class TestSessionLifetime(SessionTestCase):
         self.assertTrue(self.opens_a_gated_page(client))
         self.assertEqual(self.session_data(client)[AUTHENTICATED_AT_KEY], login_time)
 
-    def test_a_session_without_a_login_time_counts_from_its_creation(self):
-        def days_ago(days):
-            return datetime.fromtimestamp(time.time() - days * DAY, UTC).isoformat()
-
-        self.assert_open(True, created_at=days_ago(29))
-        self.assert_open(False, created_at=days_ago(31))
-        self.assert_open(True, created_at=days_ago(31), remember_max_age=400 * DAY)
-        self.assert_open(False, created_at=days_ago(401), remember_max_age=400 * DAY)
-
-    def test_a_session_without_any_time_counts_as_logged_out(self):
+    def test_a_session_without_a_login_time_counts_as_logged_out(self):
         self.assert_open(False)
-        self.assert_open(False, created_at="yesterday")
-        self.assert_open(False, created_at=None, authenticated_at="now")
+        self.assert_open(False, created_at=datetime.now(UTC).isoformat())
+        self.assert_open(False, authenticated_at="now")
 
     def test_a_shorter_setting_ends_the_sessions_that_exist(self):
         login_time = int(time.time()) - 8 * DAY
