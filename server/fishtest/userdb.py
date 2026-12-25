@@ -569,7 +569,7 @@ class UserDb:
             "linked_at": datetime.now(UTC),
         }
         github_link_schema.validate(link)
-        # The event first, so no link is made without the notice of it.
+        # The event first, so no link is made without a trace of it.
         event = self._add_github_event(link, "linked")
         try:
             self.github_links.insert_one(link)
@@ -664,16 +664,15 @@ class UserDb:
         github_event_schema.validate(event)
         return self.github_events.insert_one(event).inserted_id
 
-    def get_github_events(self, username, *, since=None):
+    def get_github_events(self, username):
         """Return the changes of the user's GitHub link, the newest first."""
         user = self.get_user(username)
         if user is None:
             return []
-        query = {"user_id": user["_id"]}
-        if since is not None:
-            query["at"] = {"$gt": since}
         return list(
-            self.github_events.find(query, sort=[("at", DESCENDING)], limit=20),
+            self.github_events.find(
+                {"user_id": user["_id"]}, sort=[("at", DESCENDING)], limit=20
+            ),
         )
 
     def get_users(self):

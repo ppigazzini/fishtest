@@ -4,7 +4,6 @@
 {% set pending_users_count = pending_users_count if pending_users_count is defined else 0 %}
 {% set csrf_token = csrf_token if csrf_token is defined else "" %}
 {% set flash = flash if flash is defined else {"error": [], "warning": [], "info": []} %}
-{% from "github_macros.html.j2" import event as github_event %}
 {% set home_url = urls.home %}
 {% set login_url = urls.login %}
 {% set signup_url = urls.signup %}
@@ -545,28 +544,6 @@
                   aria-label="Close"
                 ></button>
               </div>
-              {% set notices = github_notices() if github_notices is defined else none %}
-              {% if notices %}
-                <div id="github-notices" class="alert alert-warning">
-                  {% for event in notices.events %}
-                    <p class="mb-2">
-                      {{ github_event(event) }}.
-                      {% if event.kind == "linked" %}
-                        Not you? Change your password: that removes the link.
-                      {% elif event.kind == "password_changed" %}
-                        Link it again if it is yours.
-                      {% endif %}
-                    </p>
-                  {% endfor %}
-                  <form action="{{ user_profile_url }}" method="POST">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <input type="hidden" name="newest" value="{{ notices.newest }}">
-                    <button name="github" value="dismiss" type="submit" class="btn btn-sm btn-secondary">
-                      Dismiss
-                    </button>
-                  </form>
-                </div>
-              {% endif %}
               {% for message in flash.error %}
                 <div class="alert alert-danger alert-dismissible">
                   {{ message }}

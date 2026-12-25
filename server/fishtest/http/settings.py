@@ -94,12 +94,11 @@ FAILED_LOGIN_REFILL_S: int = 300
 GITHUB_LOGIN_CALLS_MAX: int = 8
 GITHUB_LOGIN_DEADLINE_S: float = 10.0
 
-# How long a GitHub account waits for the password that links it, how long the
-# account page lists a change of the link, and how far back a login shows one.
+# How long a GitHub account waits for its user to confirm it, and how long the
+# account page lists a change of the link.
 # Details: docs/ui-reference.md (section: "GitHub account").
 GITHUB_PENDING_LINK_MINUTES: int = 10
 GITHUB_EVENTS_KEPT_DAYS: int = 365
-GITHUB_NOTICE_DAYS: int = 14
 
 # Template and UI view defaults.
 WORKERS_PAGE_SIZE: int = 25

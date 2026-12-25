@@ -45,7 +45,6 @@ from fishtest.http.cookie_session import (
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
-    dismiss_github_notices,
     github_stamp,
     password_stamp,
 )
@@ -2288,7 +2287,7 @@ def _apply_github_form(
     user_data: dict[str, Any],
     userid: str,
 ) -> RedirectResponse:
-    """Link or unlink a GitHub account, or hide the notices the page showed.
+    """Link or unlink a GitHub account.
 
     On another user's page only an approver gets here, and removes the link.
     """
@@ -2299,11 +2298,6 @@ def _apply_github_form(
             request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
     elif action == "link":
         return _start_github_link(request, userid)
-    elif action == "dismiss":
-        dismiss_github_notices(
-            request.session.data,
-            _form_string_value(request.POST, "newest"),
-        )
     elif action == "unlink":
         password = _form_string_value(request.POST, "github_password").strip()
         if _confirm_password(request, user_data, password):

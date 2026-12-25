@@ -25,7 +25,6 @@ from fishtest.http.cookie_session import (
     GITHUB_STAMP_KEY,
     SESSION_COOKIE_NAME,
     SESSION_STAMP_KEY,
-    epoch_milliseconds,
     password_stamp,
 )
 from fishtest.schemas import github_link_schema
@@ -754,9 +753,9 @@ class TestLink(GitHubTestCase):
     def test_the_feature_off(self):
         self.link()
         with mock.patch.dict("os.environ", {"FISHTEST_GITHUB_CLIENT_ID": ""}):
-            # The user keeps the notice, the link and the way to end it.
+            # The user keeps the link, its history and the way to end it.
             page = self.page()
-            self.assertIn("was linked", page.partition('id="github-notices"')[2])
+            self.assertIn("was linked", page.partition('id="github-events"')[2])
             self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
             self.assertIn("Login with GitHub is off", page)
             self.assertNotIn("Link GitHub account", page)
@@ -1484,103 +1483,6 @@ class TestSignup(GitHubTestCase):
             response = self.register(link_github="1")
         self.assertIn("The GitHub request has expired.", response.text)
         self.assertIsNone(self.new_user())
-
-
-class TestNotices(GitHubTestCase):
-    def notices(self, client=None, url="/tests"):
-        page = self.page(url, client)
-        return page.partition('id="github-notices"')[2].partition("</form>")[0]
-
-    def dismiss(self, client=None):
-        newest = self.notices(client).partition('name="newest" value="')[2]
-        response = self.post(
-            "/user", client, github="dismiss", newest=newest.partition('"')[0]
-        )
-        self.assertEqual(response.headers["location"], "/user")
-
-    def second_session(self):
-        client = self.new_client()
-        test_support.authenticate_client(client, username=self.username)
-        return client
-
-    def test_each_session_shows_a_link_until_it_dismisses_it(self):
-        second = self.second_session()
-        self.assertEqual(self.notices(second), "")
-        self.link()
-        for client in (self.client, second, self.second_session()):
-            self.assertIn("(id 1) was linked on", self.notices(client))
-            self.assertIn("Change your password", self.notices(client))
-        self.dismiss()
-        self.assertEqual(self.notices(), "")
-        self.assertIn("was linked", self.notices(second))
-        self.dismiss(second)
-        self.userdb.remove_github_link(self.username, "removed", removed_by="x")
-        for client in (self.client, second):
-            text = self.notices(client)
-            self.assertIn("was unlinked by an approver", text)
-            self.assertNotIn("was linked", text)
-
-    def test_a_dismissal_hides_no_notice_the_page_did_not_show(self):
-        self.link()
-        [shown] = self.userdb.get_github_events(self.username)
-        newest = str(epoch_milliseconds(shown["at"]))
-        time.sleep(0.01)
-        self.userdb.remove_github_link(self.username, "removed", removed_by="x")
-        self.post("/user", github="dismiss", newest=newest)
-        self.assertIn("by an approver", self.notices())
-
-    def test_a_dismissal_reaches_no_later_than_now(self):
-        for newest in ("", "x", "-1", "٣", "9" * 400):
-            self.post("/user", github="dismiss", newest=newest)
-        time.sleep(0.01)
-        self.link()
-        self.assertIn("was linked", self.notices())
-
-    def test_a_login_shows_the_changes_of_the_last_days(self):
-        self.link()
-        for days, shown in (
-            (settings.GITHUB_NOTICE_DAYS - 1, True),
-            (settings.GITHUB_NOTICE_DAYS + 1, False),
-        ):
-            with self.subTest(days=days):
-                self.userdb.github_events.update_many(
-                    {}, {"$set": {"at": datetime.now(UTC) - timedelta(days=days)}}
-                )
-                self.assertEqual(bool(self.notices(self.second_session())), shown)
-
-    def test_a_long_session_shows_a_change_made_during_it(self):
-        self.link()
-        self.userdb.github_events.update_many(
-            {}, {"$set": {"at": datetime.now(UTC) - timedelta(days=200)}}
-        )
-        client = self.new_client()
-        test_support.set_session(
-            client,
-            {
-                "user": self.username,
-                SESSION_STAMP_KEY: password_stamp(self.username, self.password),
-                AUTHENTICATED_AT_KEY: int(time.time()) - 300 * 86400,
-                "remember_max_age": settings.SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
-            },
-        )
-        self.assertIn("was linked", self.notices(client))
-
-    def test_fragments_and_anonymous_pages_read_no_events(self):
-        self.link()
-        with mock.patch.object(
-            self.userdb, "get_github_events", side_effect=AssertionError
-        ):
-            self.page("/tests", self.new_client())
-            fragment = self.client.get(
-                "/tests/machines", headers={"HX-Request": "true"}
-            )
-        self.assertEqual(fragment.status_code, 200)
-
-    def test_an_error_page_shows_the_notice(self):
-        self.link()
-        response = self.client.get("/no-such-page")
-        self.assertEqual(response.status_code, 404)
-        self.assertIn("github-notices", response.text)
 
 
 class TestIndexes(GitHubTestCase):
