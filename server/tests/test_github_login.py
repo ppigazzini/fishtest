@@ -86,8 +86,8 @@ class FakeGitHub:
 
 
 class TestFlow(unittest.TestCase):
-    def start(self, session, user="alice"):
-        url = github_login.start_flow(session, APP, user=user)
+    def start(self, session, user="alice", **flow):
+        url = github_login.start_flow(session, APP, user=user, **flow)
         return dict(parse_qsl(urlsplit(url).query, strict_parsing=True)), url
 
     def test_challenge_of_rfc_7636_appendix_b(self):
@@ -121,6 +121,13 @@ class TestFlow(unittest.TestCase):
         self.assertNotIn("prompt", query)
         self.assertEqual(query["allow_signup"], "false")
         self.assertIsNone(session[github_login.FLOWS_KEY][0]["user"])
+
+    def test_the_authorization_request_of_a_confirmation(self):
+        session = {}
+        query, _ = self.start(session, linked_login="octocat")
+        self.assertEqual(query["login"], "octocat")
+        self.assertNotIn("prompt", query)
+        self.assertIs(session[github_login.FLOWS_KEY][0]["confirm"], True)
 
     def test_each_flow_is_taken_once_and_in_any_order(self):
         session = {}
@@ -733,8 +740,6 @@ class TestLink(GitHubTestCase):
             self.assertIn("Linked: <strong>octocat</strong> (id 1)", page)
             self.assertIn("Login with GitHub is off", page)
             self.assertNotIn("Link GitHub account", page)
-            response = self.post("/user", github="link")
-            self.assertEqual(response.status_code, 404)
             for path in ("/login/github/callback", "/login/github/link"):
                 self.assertEqual(self.client.get(path).status_code, 404)
             approver = self.make_other(approver=True)
@@ -744,6 +749,8 @@ class TestLink(GitHubTestCase):
             self.assertIsNone(self.stored())
             self.assertNotIn("github-account", self.page())
             self.assertNotIn("github-account", self.page(url, approver))
+            response = self.post("/user", github="link")
+            self.assertEqual(response.status_code, 404)
 
     def test_an_approver_ends_a_link_with_the_feature_off(self):
         self.link()
@@ -803,12 +810,6 @@ class TestUnlink(GitHubTestCase):
             user = self.userdb.users.find_one({"username": self.username})
             self.assertEqual(user["password"], self.password)
         self.assertIsNotNone(self.stored())
-
-    def test_an_unlinked_user_types_the_password(self):
-        self.post("/user", github="unlink", github_login="octocat")
-        self.post("/user", api_token="create", **TOKEN_FORM)
-        self.assertEqual(self.userdb.get_api_tokens(self.username), {})
-        self.assertIn('name="api_token_password"', self.page())
 
     def test_the_user_cannot_use_the_approvers_button(self):
         for url in ("/user", f"/user/{self.username}"):

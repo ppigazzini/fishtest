@@ -252,7 +252,7 @@ Known limitations:
 The live template inventory contains **56** Jinja templates:
 
 - **1** base layout template
-- **19** full-page templates that extend `base.html.j2`
+- **20** full-page templates that extend `base.html.j2`
 - **34** non-base templates used as htmx fragments or shared partials
 
 ### Base layout template
@@ -266,6 +266,7 @@ The live template inventory contains **56** Jinja templates:
 | Template | Purpose |
 |----------|---------|
 | `actions.html.j2` | Paginated action log |
+| `confirm.html.j2` | Asks a user to prove who they are again |
 | `contributors.html.j2` | Contributor leaderboard (all-time and monthly) |
 | `github_link.html.j2` | Confirms the link of a GitHub account |
 | `login.html.j2` | Login form |
@@ -409,6 +410,12 @@ Included as a partial within run display templates.
 | `run` | dict | The run whose results are shown |
 | `show_gauge` | bool, optional | Render the live ELO gauge; default `false` |
 | `results_info` | dict, optional | Formatted results; default `format_results(run)` |
+
+### `confirm.html.j2`
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `with_github` | bool | Whether GitHub is the proof, and not the password |
 
 ### `github_link.html.j2`
 
@@ -938,6 +945,7 @@ Rendered structure:
 | `form_action` | URL |
 | `registration_time_label` | string |
 | `blocked` | bool |
+| `confirmed` | bool, whether the session may [change the account](ui-reference.md#confirmation-of-a-change) |
 | `new_api_token` | string, or `None` except in the response that created it |
 | `new_api_token_scope` | string, the scope of `new_api_token`, or `None` without one |
 | `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |

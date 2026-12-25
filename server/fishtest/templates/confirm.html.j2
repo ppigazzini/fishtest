@@ -1,0 +1,40 @@
+{% extends "base.html.j2" %}
+
+{% block title %}Confirm | Stockfish Testing{% endblock %}
+
+{% block body %}
+<div class="col-limited-size">
+  <header class="text-md-center py-2">
+    <h2>Confirm that it is you</h2>
+  </header>
+
+  <form id="confirm_form" action="/login/confirm" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if with_github %}
+      <button type="submit" class="btn btn-primary w-100">Confirm with GitHub</button>
+    {% else %}
+      <div class="input-group mb-3">
+        <div class="form-floating">
+          <input
+            type="password"
+            class="form-control"
+            id="password"
+            name="password"
+            placeholder="Password"
+            autocomplete="current-password"
+            required
+            autofocus
+          >
+          <label for="password" class="d-flex align-items-end">Password</label>
+        </div>
+        <button type="button" class="input-group-text toggle-password-visibility" aria-label="Show password" aria-pressed="false">
+          <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
+        </button>
+      </div>
+      <button type="submit" class="btn btn-primary w-100">Confirm</button>
+    {% endif %}
+  </form>
+</div>
+
+<script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>
+{% endblock %}

@@ -11,6 +11,7 @@ import contextlib
 import copy
 import logging
 import os
+import time
 from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
@@ -41,12 +42,14 @@ from fishtest.http.boundary import (
     start_session,
 )
 from fishtest.http.cookie_session import (
+    CONFIRMED_AT_KEY,
     GITHUB_STAMP_KEY,
     SESSION_STAMP_KEY,
     CookieSession,
     authenticated_user,
     github_stamp,
     password_stamp,
+    session_is_confirmed,
 )
 from fishtest.http.csrf import csrf_token_from_form
 from fishtest.http.dependencies import (
@@ -2003,13 +2006,6 @@ def _apply_api_token_form(
     Return a new token, which the response shows once. It stays out of the flash
     messages because the session cookie is signed, not encrypted.
     """
-    password = _form_string_value(request.POST, "api_token_password").strip()
-    if _asks_password(request, user_data) and not _confirm_password(
-        request,
-        user_data,
-        password,
-    ):
-        return None
     action = _form_string_value(request.POST, "api_token")
     scope = _form_string_value(request.POST, "api_token_scope")
     if scope not in API_TOKEN_SCOPES:
@@ -2040,16 +2036,41 @@ def _apply_api_token_form(
     return None
 
 
-def _asks_password(request: _ViewContext, user_data: dict[str, Any]) -> bool:
-    """Report whether the account page has password fields: not with GitHub linked.
+# === Confirmation of a change ===
+_CONFIRM_FIRST = "Confirm that it is you, then make the change again."
 
-    A change of the password needs the old one always, and an unlink needs none,
-    which leaves the owner of the password a way to end what another session did.
+
+def _changes_access(form: Mapping[str, Any], user_data: dict[str, Any]) -> bool:
+    """Report whether a form of the account page changes who can open the account.
+
+    A new password is not here: its form asks for the old one, which is a proof.
     """
-    return (
-        "password" in user_data
-        and request.userdb.github_link(user_data["username"]) is None
-    )
+    email = _form_string_value(form, "email").strip() or user_data["email"]
+    return "github" in form or "api_token" in form or email != user_data["email"]
+
+
+def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
+    """Ask a user to prove who they are again: by GitHub if linked, or password."""
+    _append_no_store_headers(request)
+    _append_opener_policy_header(request)
+    userid = ensure_logged_in(request)
+    if isinstance(userid, RedirectResponse):
+        return userid
+    link = request.userdb.github_link(userid) if github_login.github_app() else None
+    if request.method == "POST":
+        if link:
+            return _start_github(request, userid, linked_login=link["login"])
+        password = _form_string_value(request.POST, "password").strip()
+        user_data = request.userdb.read_user(userid)
+        if password and _confirm_password(request, user_data, password):
+            return _confirmed(request, userid, "password")
+    return {"with_github": link is not None}
+
+
+def _confirmed(request: _ViewContext, userid: str, method: str) -> RedirectResponse:
+    request.session.data[CONFIRMED_AT_KEY] = int(time.time())
+    request.userdb.log_login(userid, f"{method} (confirmation)", request.remote_addr)
+    return _to_profile(request)
 
 
 def _confirm_password(
@@ -2057,7 +2078,7 @@ def _confirm_password(
     user_data: dict[str, Any],
     password: str,
 ) -> bool:
-    """Check a password the profile page asks again, as a login counts it.
+    """Check a password a logged-in user gives again, as a login counts it.
 
     A failure counts against the account and address as a failed login does,
     so a stolen session cookie gains no unbounded guesses at the password that
@@ -2156,15 +2177,23 @@ def github_start(request: _ViewContext) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=303)
 
 
-def _start_github_link(request: _ViewContext, userid: str) -> RedirectResponse:
-    """Send a user to GitHub, to choose the account to link."""
+def _start_github(
+    request: _ViewContext,
+    userid: str,
+    *,
+    linked_login: str | None = None,
+) -> RedirectResponse:
+    """Send a user to GitHub, to choose an account to link or to confirm a change."""
     app = _github_app()
     if request.host.lower() != urlsplit(app.site_url).netloc.lower():
         # GitHub answers on the public host, which has a session of its own.
         return RedirectResponse(url=f"{app.site_url}/user", status_code=303)
-    if request.userdb.github_link(userid) is not None:
-        return _to_profile(request, "Unlink your GitHub account first.")
-    url = github_login.start_flow(request.session.data, app, user=userid)
+    url = github_login.start_flow(
+        request.session.data,
+        app,
+        user=userid,
+        linked_login=linked_login,
+    )
     return RedirectResponse(url=url, status_code=303)
 
 
@@ -2188,11 +2217,29 @@ def github_callback(request: _ViewContext) -> RedirectResponse:
         return _github_refused(request, str(e), next_page=flow["next"])
     if userid is None:
         return _github_log_in(request, app, account, next_page=flow["next"])
+    if flow["confirm"]:
+        return _confirm_github(request, userid, account)
     request.session.data[_GITHUB_PENDING_KEY] = request.userdb.propose_github_link(
         userid,
         account,
     )
     return RedirectResponse(url="/login/github/link", status_code=303)
+
+
+def _confirm_github(
+    request: _ViewContext,
+    userid: str,
+    account: github_login.GitHubAccount,
+) -> RedirectResponse:
+    """Take the linked account, and no other, as the proof of a user."""
+    link = request.userdb.github_link(userid)
+    if link is None or link["_id"] != account.id:
+        _log_github_failure(request, "not-the-linked-account")
+        return _to_profile(
+            request,
+            f'GitHub named "{account.login}", which is not linked to your account.',
+        )
+    return _confirmed(request, userid, "github")
 
 
 def _log_github_failure(request: _ViewContext, reason: str) -> None:
@@ -2283,6 +2330,8 @@ def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     if pending is None:
         return _to_profile(request, GITHUB_REQUEST_EXPIRED)
     if request.method == "POST":
+        if not session_is_confirmed(request.session.data):
+            return _to_profile(request, _CONFIRM_FIRST)
         user_data = request.userdb.read_user(userid)
         if _form_string_value(request.POST, "github_id") != str(pending["github_id"]):
             # A second tab brought another account since this page was drawn.
@@ -2312,9 +2361,11 @@ def _apply_github_form(
     action = _form_string_value(request.POST, "github")
     user_name = user_data["username"]
     own_page = user_name == userid
-    if own_page and action == "link":
-        return _start_github_link(request, userid)
     link = request.userdb.github_link(user_name)
+    if own_page and action == "link":
+        if link:
+            return _to_profile(request, "Unlink your GitHub account first.")
+        return _start_github(request, userid)
     if link and action == ("unlink" if own_page else "remove"):
         if "password" not in user_data:
             error = "This account has no other login than GitHub."
@@ -2363,6 +2414,9 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     user_data = request.userdb.read_user(user_name)
     if user_data is None:
         raise StarletteHTTPException(status_code=404)
+    confirmed = session_is_confirmed(request.session.data)
+    if profile and not confirmed and _changes_access(request.POST, user_data):
+        return _to_profile(request, _CONFIRM_FIRST)
     if "github" in request.POST:
         return _apply_github_form(request, user_data, userid)
     new_api_token = None
@@ -2383,9 +2437,11 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             tests_repo = _form_string_value(request.POST, "tests_repo").strip()
 
             changes_password = "password" in user_data and len(new_password) > 0
-            if (
-                changes_password or _asks_password(request, user_data)
-            ) and not _confirm_password(request, user_data, old_password):
+            if changes_password and not _confirm_password(
+                request,
+                user_data,
+                old_password,
+            ):
                 return _to_profile(request)
 
             if changes_password:
@@ -2529,7 +2585,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
         "github": _github_section(request, user_name, profile=profile),
-        "asks_password": profile and _asks_password(request, user_data),
+        "confirmed": confirmed,
     }
 
 
@@ -4551,6 +4607,15 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         {"require_csrf": True, "anonymous_only": True, "request_method": "POST"},
     ),
     (github_callback, "/login/github/callback", {}),
+    (
+        confirm_identity,
+        "/login/confirm",
+        {
+            "renderer": "confirm.html.j2",
+            "require_csrf": True,
+            "request_method": ("GET", "POST"),
+        },
+    ),
     (
         github_confirm,
         "/login/github/link",

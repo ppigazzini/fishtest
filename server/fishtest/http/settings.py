@@ -52,6 +52,10 @@ SESSION_COOKIE_VALUE_MAX_BYTES: int = 3800
 # Details: docs/ui-reference.md (section: "Session validity").
 SESSION_REMEMBER_ME_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 400
 SESSION_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 30
+
+# How long a login, or the proof the user gives again, confirms a change of the
+# account. Details: docs/ui-reference.md (section: "Confirmation of a change").
+CONFIRMATION_SECONDS: int = 60 * 60
 UI_STATE_COOKIE_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 400
 
 # Runs created longer ago than this are login-only.

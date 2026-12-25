@@ -105,11 +105,13 @@ def start_flow(
     *,
     user: str | None,
     next_page: str = "/",
+    linked_login: str | None = None,
 ) -> str:
     """Remember a flow in the session and return GitHub's URL for it.
 
     The flow links an account to `user`, or logs a visitor in when `user` is None
-    and then leads to `next_page`.
+    and then leads to `next_page`. With `linked_login` it asks `user` to confirm
+    a change with the account of that login, which is linked.
     """
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     fits = len(json.dumps(next_page)) <= NEXT_PAGE_MAX_BYTES
@@ -119,6 +121,7 @@ def start_flow(
             "state": state,
             "verifier": verifier,
             "user": user,
+            "confirm": linked_login is not None,
             "next": next_page if fits else "/",
             "expires": int(time.time()) + FLOW_SECONDS,
         },
@@ -135,6 +138,8 @@ def start_flow(
     if user is None:
         # A login needs a GitHub account that exists.
         query["allow_signup"] = "false"
+    elif linked_login is not None:
+        query["login"] = linked_login
     else:
         # The browser can hold an account other than the one the user means.
         query["prompt"] = "select_account"

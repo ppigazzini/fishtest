@@ -47,7 +47,7 @@ server/
 |   |-- __init__.py          -- Minimal package init
 |   |-- http/                -- HTTP support modules
 |   |-- mcp/                 -- MCP endpoint (served where MCP_PATH is set)
-|   |-- templates/           -- Jinja2 templates (56 files, .html.j2)
+|   |-- templates/           -- Jinja2 templates (57 files, .html.j2)
 |   |-- static/              -- Static assets (JS, CSS, images)
 |   `-- stats/               -- Statistical computation modules
 |-- tests/                   -- Focused unit and HTTP contract tests

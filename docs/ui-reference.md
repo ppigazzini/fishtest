@@ -50,6 +50,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
 | `/login/github` | POST | `github_start` | -- | CSRF; sends a visitor to GitHub, for a [login](#github-login) or a [registration](#registration-with-github) |
 | `/login/github/callback` | GET | `github_callback` | -- | Takes GitHub's answer to a login or a link, and redirects |
+| `/login/confirm` | GET, POST | `confirm_identity` | `confirm.html.j2` | CSRF; takes the password, or redirects to GitHub |
 | `/login/github/link` | GET, POST | `github_confirm` | `github_link.html.j2` | CSRF; links the GitHub account the user confirms |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
@@ -397,6 +398,7 @@ Cookie ownership is split intentionally:
 | `remember_max_age` | int | Lifetime in seconds of a "remember me" login |
 | `password_stamp` | string | Stamp of the password the user logged in with |
 | `authenticated_at` | int | Epoch time of the login |
+| `confirmed_at` | int | Epoch time of the last [confirmation](#confirmation-of-a-change) |
 | `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
 | `github_pending` | string | Key of the GitHub account that waits for its user |
@@ -665,12 +667,32 @@ rights after either login, so an approver's GitHub account needs the protection
 of the password: GitHub does not tell the server whether the login there used a
 second factor, or when it happened.
 
-The account page asks for the password again before it creates or revokes a token
-or changes the email or the tests repository, and only from a user without a
-linked GitHub account. Whoever holds the session of a linked user can do all of
-these. The page of a linked user has no password field: the user unlinks the
-account to change the password. The change always needs the old one, and ends the
-tokens, the link and every other session.
+### Confirmation of a change
+
+A session can be as old as the login lasts, so it does not prove who holds it.
+These changes on `/user` need a confirmation within `CONFIRMATION_SECONDS`
+(`http/settings.py`):
+
+- creating or revoking an API token
+- a new email address
+- linking or unlinking a GitHub account
+
+A login is a confirmation. Until there is one, the page shows the email read-only
+and a button in place of each form. `POST /login/confirm` then takes one proof:
+
+| User | Proof |
+|------|-------|
+| With a linked GitHub account | a round trip to GitHub, which names the same account |
+| Any other | the password; a wrong one counts as a failed login |
+
+GitHub answers without a question in a browser that is logged in there, so this
+proof stops whoever holds only the session of this site. A user whose GitHub
+account is lost logs out and logs in with the password, and can then unlink it.
+
+A change does not renew the confirmation. The tests repository needs none, since
+a test names its own repository. The form of a new password asks for the old one
+in its place, and a user with a linked GitHub account unlinks it first. The
+change of the password ends the tokens, the link and every other session.
 
 ### Login flow
 
@@ -684,9 +706,9 @@ tokens, the link and every other session.
    comes back each `FAILED_LOGIN_REFILL_S` seconds (`http/settings.py`). The
    count is per account and address, in each server instance, so a client
    elsewhere cannot lock the account or its workers out. Only an existing
-   account is counted. A wrong password on the `/user` page, where a token is
-   created or the password changed, counts the same, so a stolen session
-   gains no free guesses.
+   account is counted. A wrong password of a
+   [confirmation](#confirmation-of-a-change) or of a password change counts the
+   same, so a stolen session gains no free guesses.
 5. On success, `start_session()` replaces the anonymous session with one that
    holds the user (see [Session validity](#session-validity)).
 6. Checked Remember me emits a persistent signed session cookie using the
@@ -698,7 +720,7 @@ tokens, the link and every other session.
    this site; otherwise to `/`.
 
 The server log names the user, the method (`password` or `github`) and the
-client address of each login. A refused login, a wrong password on a page that
+client address of each login and each confirmation. A refused login, a wrong password on a page that
 asks for it again, and an answer of GitHub without a valid flow each write a
 line with the reason and the address. An account past the failed logins allowed
 writes one when it gets there, and none for each further try.
@@ -728,7 +750,7 @@ to the password login and then to `/user`, where the account can be linked.
 Failed passwords count against no GitHub login. Every answer of the callback is
 a redirect to an address without the code of GitHub.
 
-`/login`, `/signup`, `/user` and `/login/github/link` send
+`/login`, `/login/confirm`, `/signup`, `/user` and `/login/github/link` send
 `Cross-Origin-Opener-Policy: same-origin`. A site that opened one of them in a
 window loses its hold on it, so it cannot replace GitHub's page with the one
 that authorizes an app of its own.
@@ -768,8 +790,7 @@ user's page. Until then the login refuses the user.
 ### API tokens
 
 The `/user` page in profile mode creates, replaces, and revokes the user's API
-tokens, after the current password of a user without a linked GitHub account.
-The form names the scope, `read` or `write`, or for an approver `admin`, and a
+tokens, after a [confirmation](#confirmation-of-a-change). The form names the scope, `read` or `write`, or for an approver `admin`, and a
 new token lasts the lifetime chosen in it; a new token replaces the user's token
 of the same scope. The page shows, for each scope the user holds or may create,
 when the token was created, when it expires, and when it was last used, or that
@@ -791,8 +812,8 @@ A user links a GitHub account to their fishtest account on `/user`, and then
 
 A [registration](#registration-with-github) can make the link too. On `/user`:
 
-1. "Link GitHub account" stores a flow in the session and redirects
-   to GitHub: the OAuth 2.0 authorization code flow with PKCE
+1. "Link GitHub account", after a [confirmation](#confirmation-of-a-change),
+   stores a flow in the session and redirects to GitHub: the OAuth 2.0 authorization code flow with PKCE
    ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)). A flow holds a random
    `state`, a random verifier and the user's name, works once, and lasts 15
    minutes. GitHub asks which account to use.
