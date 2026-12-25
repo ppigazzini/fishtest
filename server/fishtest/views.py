@@ -51,6 +51,7 @@ from fishtest.http.cookie_session import (
     GITHUB_STAMP_KEY,
     PASSKEY_STAMP_KEY,
     SESSION_STAMP_KEY,
+    STRONG_PROOF_AT_KEY,
     CookieSession,
     authenticated_user,
     github_stamp,
@@ -95,6 +96,7 @@ from fishtest.http.settings import (
     USER_MANAGEMENT_PAGE_SIZE,
     WORKERS_MAX_ALL,
     WORKERS_PAGE_SIZE,
+    approvers_need_a_passkey,
     secret_value,
 )
 from fishtest.http.template_helpers import (
@@ -965,6 +967,7 @@ def recovery_login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
                 token["password"],
                 max_age=CONFIRMATION_SECONDS,
             )
+            request.session.data[STRONG_PROOF_AT_KEY] = int(time.time())
             request.userdb.log_login(username, "recovery code", request.remote_addr)
             request.session.flash(
                 "Your recovery code is used up, and this login lasts one hour. Add a "
@@ -997,6 +1000,7 @@ def _passkey_log_in(request: _ViewContext, *, remember_me: bool) -> bool:
         max_age=SESSION_REMEMBER_ME_MAX_AGE_SECONDS if remember_me else None,
         stamps={PASSKEY_STAMP_KEY: passkey_stamp(token["passkey_id"])},
     )
+    request.session.data[STRONG_PROOF_AT_KEY] = int(time.time())
     request.userdb.log_login(token["username"], "passkey", request.remote_addr)
     return True
 
@@ -2109,6 +2113,44 @@ def _apply_api_token_form(
 
 # === Confirmation of a change ===
 _CONFIRM_FIRST = "Confirm that it is you, then make the change again."
+_ADD_A_PASSKEY = (
+    "Approvers confirm with a passkey. Add one, then make the change again."
+)
+
+
+def _only_a_passkey_counts(
+    request: _ViewContext,
+    userid: str,
+    *,
+    approving: bool = False,
+) -> bool:
+    """Report whether the user has to prove with a passkey who they are.
+
+    An approver has to: what they approve runs on the machines of the volunteers.
+    Without a passkey they still change their own account, to add the first.
+    """
+    # Not the site of the request, whose host the client writes.
+    site = passkeys.passkey_site()
+    if (
+        site is None
+        or not approvers_need_a_passkey()
+        or not request.has_permission("approve_run")
+    ):
+        return False
+    return approving or bool(request.userdb.get_passkeys(userid, site))
+
+
+def _is_confirmed(
+    request: _ViewContext,
+    userid: str,
+    *,
+    approving: bool = False,
+) -> bool:
+    """Report whether the user proved lately who they are, as the change needs it."""
+    return session_is_confirmed(
+        request.session.data,
+        strong=_only_a_passkey_counts(request, userid, approving=approving),
+    )
 
 
 def _changes_access(form: Mapping[str, Any], user_data: dict[str, Any]) -> bool:
@@ -2129,8 +2171,9 @@ def _changes_access(form: Mapping[str, Any], user_data: dict[str, Any]) -> bool:
 def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     """Ask a user to prove who they are again.
 
-    A passkey comes first. The other proof is GitHub if linked, or the password.
-    The page then leads back to the one of the change.
+    A passkey comes first. The other proof is GitHub if linked, or the password,
+    but for an approver with a passkey. The page then leads back to the one of the
+    change.
     """
     _append_no_store_headers(request)
     _append_opener_policy_header(request)
@@ -2140,6 +2183,12 @@ def confirm_identity(request: _ViewContext) -> dict[str, Any] | RedirectResponse
     link = request.userdb.github_link(userid) if github_login.github_app() else None
     user_data = request.userdb.read_user(userid)
     with_password = link is None and "password" in user_data
+    if _only_a_passkey_counts(request, userid):
+        link, with_password = None, False
+        site = passkeys.passkey_site()
+        if site and _passkey_site(request) is None:
+            # The passkeys work on the public host, which has a session of its own.
+            return RedirectResponse(url=f"{site.origin}/user", status_code=303)
     next_page = _local_redirect_path(request.params.get("next")) or "/user"
     if request.method == "POST":
         password = _form_string_value(request.POST, "password").strip()
@@ -2170,6 +2219,8 @@ def _confirmed(
     next_page: str,
 ) -> RedirectResponse:
     request.session.data[CONFIRMED_AT_KEY] = int(time.time())
+    if method == "passkey":
+        request.session.data[STRONG_PROOF_AT_KEY] = int(time.time())
     request.userdb.log_login(userid, f"{method} (confirmation)", request.remote_addr)
     return RedirectResponse(url=next_page, status_code=303)
 
@@ -2180,6 +2231,19 @@ def _to_confirm(next_page: str) -> RedirectResponse:
         url=f"/login/confirm?{urlencode({'next': next_page})}",
         status_code=303,
     )
+
+
+def _approver_to_confirm(
+    request: _ViewContext,
+    userid: str,
+    next_page: str,
+) -> RedirectResponse:
+    """Send an approver to prove who they are, or first to add the passkey for it."""
+    if _only_a_passkey_counts(
+        request, userid, approving=True
+    ) and not _only_a_passkey_counts(request, userid):
+        return _to_profile(request, _ADD_A_PASSKEY)
+    return _to_confirm(next_page)
 
 
 def _confirm_password(
@@ -2444,7 +2508,7 @@ def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     if pending is None:
         return _to_profile(request, GITHUB_REQUEST_EXPIRED)
     if request.method == "POST":
-        if not session_is_confirmed(request.session.data):
+        if not _is_confirmed(request, userid):
             return _to_profile(request, _CONFIRM_FIRST)
         user_data = request.userdb.read_user(userid)
         if _form_string_value(request.POST, "github_id") != str(pending["github_id"]):
@@ -2572,7 +2636,7 @@ def passkey_options(request: _ViewContext) -> Response:
         options = passkeys.options_to_prove(session_data, site, use)
     elif use == "confirm" and held:
         options = passkeys.options_to_prove(session_data, site, use, held)
-    elif use == "add" and userid and session_is_confirmed(session_data):
+    elif use == "add" and userid and _is_confirmed(request, userid):
         options = passkeys.options_to_add(session_data, site, userid, held)
     else:
         raise StarletteHTTPException(status_code=403)
@@ -2682,11 +2746,11 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     user_data = request.userdb.read_user(user_name)
     if user_data is None:
         raise StarletteHTTPException(status_code=404)
-    confirmed = session_is_confirmed(request.session.data)
+    confirmed = _is_confirmed(request, userid, approving=not profile)
     if profile and not confirmed and _changes_access(request.POST, user_data):
         return _to_profile(request, _CONFIRM_FIRST)
     if not profile and not confirmed and request.method == "POST":
-        return _to_confirm(request.path)
+        return _approver_to_confirm(request, userid, request.path)
     if "github" in request.POST:
         return _apply_github_form(request, user_data, userid)
     if profile and "passkey" in request.POST:
@@ -2721,6 +2785,13 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             tests_repo = _form_string_value(request.POST, "tests_repo").strip()
 
             changes_password = "password" in user_data and len(new_password) > 0
+            # A new password ends the passkeys, so it would be the way around them.
+            if (
+                changes_password
+                and not confirmed
+                and _only_a_passkey_counts(request, userid)
+            ):
+                return _to_profile(request, _CONFIRM_FIRST)
             if changes_password and not _confirm_password(
                 request,
                 user_data,
@@ -3752,8 +3823,8 @@ def tests_approve(request: _ViewContext) -> RedirectResponse:
     username = request.authenticated_userid
     run_id = request.POST["run-id"]
     # An approval runs the code of the test on the machines of the volunteers.
-    if not session_is_confirmed(request.session.data):
-        return _to_confirm(f"/tests/view/{quote(run_id)}")
+    if not _is_confirmed(request, username, approving=True):
+        return _approver_to_confirm(request, username, f"/tests/view/{quote(run_id)}")
     run, message = request.rundb.approve_run(run_id, username)
     if run is None:
         request.session.flash(message, "error")

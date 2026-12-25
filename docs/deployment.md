@@ -36,6 +36,7 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 | `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit, when its credential holds none |
 | `FISHTEST_GITHUB_CLIENT_ID` | No | -- | Client id of the [GitHub App](#github-app). It is public. Linking GitHub accounts and logging in with them needs it, the client secret and `FISHTEST_URL`; without any of them both are off |
 | `FISHTEST_GITHUB_CLIENT_SECRET` | No | -- | Client secret of the GitHub App, when its credential holds none |
+| `FISHTEST_APPROVER_PASSKEY` | No | `1` | `0` lets an approver [confirm](ui-reference.md#approvers) without a passkey |
 | `OPENAPI_URL` | No | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` (development-only) |
 | `MCP_PATH` | No | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
 | `UVICORN_WORKERS` | No | -- | On the primary, an integer other than `1` stops the server at startup |

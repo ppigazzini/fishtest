@@ -7,11 +7,11 @@ from unittest import mock
 
 import test_support
 from test_confirmation import CONFIRM_FIRST
-from test_passkey_pages import NoPasswordTestCase, PasskeyPageTestCase
+from test_passkey_pages import OPTIONS, NoPasswordTestCase, PasskeyPageTestCase
 
 from fishtest import passkeys, userdb
 from fishtest.constants import APPROVER_RECOVERY_CODE_HOURS
-from fishtest.http.cookie_session import AUTHENTICATED_AT_KEY
+from fishtest.http.cookie_session import AUTHENTICATED_AT_KEY, STRONG_PROOF_AT_KEY
 from fishtest.http.settings import (
     CONFIRMATION_SECONDS,
     FAILED_LOGIN_BURST,
@@ -70,6 +70,17 @@ class TestRecoveryCode(RecoveryMixin, PasskeyPageTestCase):
         self.assertNotEqual(first, second)
         self.assert_refused(self.log_in(first))
         self.assertEqual(self.log_in(second).headers["location"], "/user")
+
+    def test_an_approver_who_lost_the_passkey_adds_another(self):
+        self.add()
+        code = self.create()
+        self.userdb.users.update_one(
+            {"username": self.username}, {"$set": {"groups": ["group:approvers"]}}
+        )
+        self.userdb.clear_cache()
+        self.assertEqual(self.post(OPTIONS, use="add").status_code, 403)
+        self.log_in(code)
+        self.assertEqual(self.post(OPTIONS, self.visitor, use="add").status_code, 200)
 
     def test_log_in_once(self):
         code = self.create()
@@ -307,11 +318,15 @@ class TestApproverLetsUserIn(RecoveryMixin, NoPasswordTestCase):
         self.assertIsNone(self.code_record())
 
     def test_a_session_alone_lets_nobody_in(self):
-        session = self.session(self.approver)
-        login_time = session[AUTHENTICATED_AT_KEY] - CONFIRMATION_SECONDS
-        test_support.set_session(
-            self.approver, {**session, AUTHENTICATED_AT_KEY: login_time}
+        answer = self.device.create(
+            self.options(client=self.approver), "https://testserver"
         )
+        form = {"passkey": "add", "passkey_name": "Mine", "passkey_answer": answer}
+        self.post("/user", self.approver, **form)
+        session = self.session(self.approver)
+        long_ago = session[AUTHENTICATED_AT_KEY] - CONFIRMATION_SECONDS
+        times = {AUTHENTICATED_AT_KEY: long_ago, STRONG_PROOF_AT_KEY: long_ago}
+        test_support.set_session(self.approver, {**session, **times})
         response = self.post(self.url, self.approver, recovery_code="create")
         self.assertIn("/login/confirm", response.headers["location"])
         self.assertIsNone(self.code_record())
