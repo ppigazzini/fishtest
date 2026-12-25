@@ -950,7 +950,6 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
         "VALID_USERNAME_PATTERN": VALID_USERNAME_PATTERN,
         "github_signup": github_signup,
         "github_pending": github_pending,
-        "github_link_checked": True,
         "github_username": (
             github_pending["login"]
             if github_pending and valid_username.is_valid(github_pending["login"])
@@ -966,16 +965,19 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
     signup_password_verify = _form_string_value(request.POST, "password2").strip()
     signup_email = _form_string_value(request.POST, "email").strip()
     tests_repo = _form_string_value(request.POST, "tests_repo").strip()
+    # The id of the GitHub account the form named: the user then has no password.
+    link_github = _form_string_value(request.POST, "link_github")
 
-    strong_password, password_err = password_strength(
-        signup_password,
-        signup_username,
-        signup_email,
-    )
-    if not strong_password:
-        errors.append(password_err)
-    if signup_password != signup_password_verify:
-        errors.append("Error! Matching verify password required")
+    if not link_github:
+        strong_password, password_err = password_strength(
+            signup_password,
+            signup_username,
+            signup_email,
+        )
+        if not strong_password:
+            errors.append(password_err)
+        if signup_password != signup_password_verify:
+            errors.append("Error! Matching verify password required")
     email_is_valid, validated_email = email_valid(signup_email)
     if not email_is_valid:
         errors.append("Error! Invalid email: " + validated_email)
@@ -989,16 +991,13 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
     except ValidationError as e:
         errors.append(f"Error! Invalid tests repo {tests_repo}: {e!s}")
 
-    # The box holds the id of the account the form named.
-    link_github = _form_string_value(request.POST, "link_github")
     if link_github and not github_pending:
         errors.append(_GITHUB_SIGNUP_EXPIRED)
     if github_pending:
         if link_github and link_github != str(github_pending["github_id"]):
             errors.append(f"Error! {_GITHUB_OTHER_ACCOUNT}")
-        # An error keeps the visitor's own choices.
+        # An error keeps the visitor's own choice.
         signup_context["github_username"] = signup_username
-        signup_context["github_link_checked"] = bool(link_github)
 
     if errors:
         for error in errors:
@@ -1047,7 +1046,7 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
 
     result = request.userdb.create_user(
         username=signup_username,
-        password=signup_password,
+        password=None if link_github else signup_password,
         email=validated_email,
         tests_repo=tests_repo,
     )
@@ -1062,16 +1061,20 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
             try:
                 error = request.userdb.confirm_github_link(
                     signup_username,
-                    signup_password,
+                    "",
                     key,
                     signup=True,
                 )
             except PyMongoError:
-                # The user exists, so the answer is the one of a user without a link.
                 logger.exception("GitHub account not linked at the registration")
-                error = "The GitHub account is not linked. Link it on your page."
+                error = "The GitHub account is not linked. Try again."
             if error:
+                # No login would open the user, whose name and email it would hold.
+                user = request.userdb.read_user(signup_username)
+                if user is not None:
+                    request.userdb.remove_user(user, "the failed link")
                 request.session.flash(error, "error")
+                return signup_context | {"github_pending": None}
         request.session.flash(
             "Account created! "
             "To avoid spam, a person will now manually approve your new account. "
@@ -2001,7 +2004,11 @@ def _apply_api_token_form(
     messages because the session cookie is signed, not encrypted.
     """
     password = _form_string_value(request.POST, "api_token_password").strip()
-    if not _confirm_password(request, user_data, password):
+    if _asks_password(request, user_data) and not _confirm_password(
+        request,
+        user_data,
+        password,
+    ):
         return None
     action = _form_string_value(request.POST, "api_token")
     scope = _form_string_value(request.POST, "api_token_scope")
@@ -2031,6 +2038,18 @@ def _apply_api_token_form(
         request.userdb.revoke_api_token(user_data["username"], scope=scope)
         request.session.flash(f"API token revoked: {scope}")
     return None
+
+
+def _asks_password(request: _ViewContext, user_data: dict[str, Any]) -> bool:
+    """Report whether the account page asks the password: not with GitHub linked.
+
+    A change of the password asks it always, which leaves the owner of the
+    password a way to end what another session did.
+    """
+    return (
+        "password" in user_data
+        and request.userdb.github_link(user_data["username"]) is None
+    )
 
 
 def _confirm_password(
@@ -2253,10 +2272,10 @@ def _pending_github_account(
 
 
 def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
-    """Name the GitHub account and link it once the user gives the password."""
+    """Name the GitHub account and link it once the user confirms it."""
     _append_no_store_headers(request)
     _append_opener_policy_header(request)
-    # A page that takes a password for a binding stays out of any frame.
+    # A page whose click makes a binding stays out of any frame.
     request.response_headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     _github_app()
     userid = ensure_logged_in(request)
@@ -2267,15 +2286,14 @@ def github_confirm(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
         return _to_profile(request, GITHUB_REQUEST_EXPIRED)
     if request.method == "POST":
         user_data = request.userdb.read_user(userid)
-        password = _form_string_value(request.POST, "password").strip()
         if _form_string_value(request.POST, "github_id") != str(pending["github_id"]):
             # A second tab brought another account since this page was drawn.
             request.session.flash(_GITHUB_OTHER_ACCOUNT, "error")
-        elif _confirm_password(request, user_data, password):
+        else:
             del request.session.data[_GITHUB_PENDING_KEY]
             error = request.userdb.confirm_github_link(
                 userid,
-                user_data["password"],
+                user_data.get("password", ""),
                 pending["_id"],
             )
             return _to_profile(request, error)
@@ -2289,21 +2307,20 @@ def _apply_github_form(
 ) -> RedirectResponse:
     """Link or unlink a GitHub account.
 
-    On another user's page only an approver gets here, and removes the link.
+    On another user's page only an approver gets here, and removes the link. The
+    link of a user without a password stays: no other login opens the account.
     """
     action = _form_string_value(request.POST, "github")
     user_name = user_data["username"]
-    if user_name != userid:
+    if action in {"remove", "unlink"} and "password" not in user_data:
+        request.session.flash("This account has no other login than GitHub.", "error")
+    elif user_name != userid:
         if action == "remove":
             request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
     elif action == "link":
         return _start_github_link(request, userid)
     elif action == "unlink":
-        password = _form_string_value(request.POST, "github_password").strip()
-        if _confirm_password(request, user_data, password):
-            request.userdb.remove_github_link(user_name, "unlinked")
-            # The password now vouches for the session of a GitHub login.
-            request.session.data.pop(GITHUB_STAMP_KEY, None)
+        request.userdb.remove_github_link(user_name, "unlinked")
     return RedirectResponse(url=request.path, status_code=303)
 
 
@@ -2354,17 +2371,20 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     elif "user" in request.POST:
         if profile:
             password_changed = False
-            changed = ["tests_repo"]
+            changed = []
             old_password = _form_string_value(request.POST, "old_password").strip()
             new_password = _form_string_value(request.POST, "password").strip()
             new_password_verify = _form_string_value(request.POST, "password2").strip()
             new_email = _form_string_value(request.POST, "email").strip()
             tests_repo = _form_string_value(request.POST, "tests_repo").strip()
 
-            if not _confirm_password(request, user_data, old_password):
-                return home(request)
+            changes_password = "password" in user_data and len(new_password) > 0
+            if (
+                changes_password or _asks_password(request, user_data)
+            ) and not _confirm_password(request, user_data, old_password):
+                return _to_profile(request)
 
-            if len(new_password) > 0:
+            if changes_password:
                 if new_password == new_password_verify:
                     strong_password, password_err = password_strength(
                         new_password,
@@ -2378,24 +2398,26 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                         password_changed = True
                     else:
                         request.session.flash(password_err, "error")
-                        return home(request)
+                        return _to_profile(request)
                 else:
                     request.session.flash(
                         "Error! Matching verify password required",
                         "error",
                     )
-                    return home(request)
+                    return _to_profile(request)
 
-            try:
-                tests_repo_input.validate(tests_repo)
-            except ValidationError as e:
-                request.session.flash(
-                    f"Error! Invalid test repo {tests_repo}: {e!s}",
-                    "error",
-                )
-                return home(request)
-
-            user_data["tests_repo"] = tests_repo
+            # The form of the password holds neither the repository nor the email.
+            if "tests_repo" in request.POST:
+                try:
+                    tests_repo_input.validate(tests_repo)
+                except ValidationError as e:
+                    request.session.flash(
+                        f"Error! Invalid test repo {tests_repo}: {e!s}",
+                        "error",
+                    )
+                    return _to_profile(request)
+                user_data["tests_repo"] = tests_repo
+                changed.append("tests_repo")
 
             if len(new_email) > 0 and user_data["email"] != new_email:
                 email_is_valid, validated_email = email_valid(new_email)
@@ -2404,11 +2426,12 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                         "Error! Invalid email: " + validated_email,
                         "error",
                     )
-                    return home(request)
+                    return _to_profile(request)
                 user_data["email"] = validated_email
                 changed.append("email")
                 request.session.flash("Success! Email updated")
-            request.userdb.save_user(user_data, *changed)
+            if changed:
+                request.userdb.save_user(user_data, *changed)
             if password_changed:
                 request.session.flash("Success! Password updated")
                 # Whoever knew the old password could have made the token.
@@ -2421,6 +2444,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                     new_password,
                 )
                 request.session.data.pop(GITHUB_STAMP_KEY, None)
+            return _to_profile(request)
         elif "blocked" in request.POST and request.POST["blocked"].isdigit():
             user_data["blocked"] = bool(int(request.POST["blocked"]))
             request.session.flash(
@@ -2432,7 +2456,12 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             # behind a block. An unblock revokes too: the user may have been blocked
             # outside this form.
             request.userdb.revoke_api_token(user_name)
-            request.userdb.remove_github_link(user_name, "removed", removed_by=userid)
+            if "password" in user_data:
+                request.userdb.remove_github_link(
+                    user_name,
+                    "removed",
+                    removed_by=userid,
+                )
             request.userdb.clear_cache()
             request.userdb.save_user(user_data, "blocked")
             request.actiondb.block_user(
@@ -2496,6 +2525,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
         "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
         "github": _github_section(request, user_name, profile=profile),
+        "asks_password": profile and _asks_password(request, user_data),
     }
 
 

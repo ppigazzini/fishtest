@@ -266,7 +266,7 @@ The live template inventory contains **56** Jinja templates:
 |----------|---------|
 | `actions.html.j2` | Paginated action log |
 | `contributors.html.j2` | Contributor leaderboard (all-time and monthly) |
-| `github_link.html.j2` | Password form that links a GitHub account |
+| `github_link.html.j2` | Confirms the link of a GitHub account |
 | `login.html.j2` | Login form |
 | `nn_upload.html.j2` | Neural network upload form |
 | `nns.html.j2` | Neural network listing with pagination |

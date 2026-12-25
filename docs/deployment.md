@@ -194,7 +194,7 @@ The server stores no token of GitHub, and of an account its id and login:
 | Collection | Kept |
 |------------|------|
 | `github_links` | until the link [ends](ui-reference.md#github-account) |
-| `github_pending_links` | 10 minutes, for an account that waits for the password or the signup form |
+| `github_pending_links` | 10 minutes, for an account that waits for its user or the signup form |
 | `github_events` | 365 days after a change of a link |
 
 Removing a user deletes all three. The backup of `utils/backup.sh` holds them.
@@ -222,11 +222,11 @@ When the client secret leaked, or linked GitHub accounts are misused:
 
 1. Unset `FISHTEST_GITHUB_CLIENT_ID` and restart the instances. No GitHub login
    or link succeeds from then on, every session of a GitHub login ends, and
-   password logins go on.
+   password logins go on. A user without a password cannot log in meanwhile.
 2. At GitHub, generate a new client secret and delete the leaked one.
 3. On the page of each user whose GitHub account is suspect, an approver removes
    the link. This works without the client id, and so does the user's own
-   "Unlink GitHub account".
+   "Unlink GitHub account". A user without a password keeps the link: block it.
 4. Change the password of a user whose password leaked too. That ends the user's
    sessions, API tokens and link.
 5. Encrypt the new client secret as above, set the client id, and restart the

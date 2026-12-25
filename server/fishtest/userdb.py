@@ -327,7 +327,7 @@ class UserDb:
         if user is None:
             return _login_error(
                 f"No user is linked to the GitHub account {account.login}. "
-                "Log in with your password to link it.",
+                "Log in with your password to link it, or register.",
                 "unlinked",
                 "Login rejected (GitHub account without a user): "
                 f"id: {account.id}, login: {account.login}, from: {address}",
@@ -343,7 +343,7 @@ class UserDb:
         return {
             "username": user["username"],
             "authenticated": True,
-            "password": user["password"],
+            "password": user.get("password", ""),
             "link_id": link["link_id"],
         }
 
@@ -538,7 +538,7 @@ class UserDb:
     def confirm_github_link(self, username, password, key, *, signup=False):
         """Link the GitHub account that waits under `key`, or return why it did not.
 
-        `password` is the one the user confirmed: the link ends with it. `signup`
+        `password` is the user's, or "" for none: the link ends with it. `signup`
         takes the account that waited for the user to sign up. Return None for a
         link made, and otherwise the message for the user.
         """
@@ -712,13 +712,14 @@ class UserDb:
         self.save_user(user, "groups")
 
     def create_user(self, username, password, email, tests_repo):
+        """Create a pending user, with `password` None for a login by GitHub alone."""
         try:
             if self.find_by_username(username) or self.find_by_email(email):
                 return False
             # insert the new user in the db
             user = {
                 "username": username,
-                "password": password,
+                **({} if password is None else {"password": password}),
                 "registration_time": datetime.now(UTC),
                 "pending": True,
                 "blocked": False,
