@@ -2041,10 +2041,10 @@ def _apply_api_token_form(
 
 
 def _asks_password(request: _ViewContext, user_data: dict[str, Any]) -> bool:
-    """Report whether the account page asks the password: not with GitHub linked.
+    """Report whether the account page has password fields: not with GitHub linked.
 
-    A change of the password asks it always, which leaves the owner of the
-    password a way to end what another session did.
+    A change of the password needs the old one always, and an unlink needs none,
+    which leaves the owner of the password a way to end what another session did.
     """
     return (
         "password" in user_data

@@ -668,8 +668,9 @@ second factor, or when it happened.
 The account page asks for the password again before it creates or revokes a token
 or changes the email or the tests repository, and only from a user without a
 linked GitHub account. Whoever holds the session of a linked user can do all of
-these. A change of the password always needs the old one, and ends the tokens,
-the link and every other session.
+these. The page of a linked user has no password field: the user unlinks the
+account to change the password. The change always needs the old one, and ends the
+tokens, the link and every other session.
 
 ### Login flow
 
