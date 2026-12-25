@@ -83,7 +83,6 @@ Every template receives these keys from `build_template_context()`:
 | `pending_users_count` | int | Pending-user count used by the sidebar `Users` link; `0` for an anonymous client |
 | `static_url` | callable | `static_url(path)` function |
 | `flash` | dict | `{"error": [...], "warning": [...], "info": [...]}` |
-| `github_notices` | callable | Returns the undismissed changes of the user's GitHub link, `{"events": [...], "newest": int}`, or `None`; it reads MongoDB, so only `base.html.j2` calls it |
 | `urls` | dict | Navigation URLs (see below) |
 
 ## Page metadata contract

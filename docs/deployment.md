@@ -225,8 +225,8 @@ When the client secret leaked, or linked GitHub accounts are misused:
    password logins go on.
 2. At GitHub, generate a new client secret and delete the leaked one.
 3. On the page of each user whose GitHub account is suspect, an approver removes
-   the link. This works without the client id, and so do the notice to the user
-   and the user's own "Unlink GitHub account".
+   the link. This works without the client id, and so does the user's own
+   "Unlink GitHub account".
 4. Change the password of a user whose password leaked too. That ends the user's
    sessions, API tokens and link.
 5. Encrypt the new client secret as above, set the client id, and restart the

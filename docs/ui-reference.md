@@ -400,7 +400,6 @@ Cookie ownership is split intentionally:
 | `github_stamp` | string | Stamp of the GitHub link of a GitHub login |
 | `github_flows` | list | The requests to GitHub that wait for an answer, three at most |
 | `github_pending` | string | Key of the GitHub account that waits for the password |
-| `github_notices_seen` | int | Time in milliseconds of the newest GitHub notice dismissed |
 
 ### Session validity
 
@@ -814,19 +813,13 @@ The end of a link ends every session a GitHub login made under it. The session
 that unlinks the account or changes the password goes on, since it gave the
 password.
 
-Every session of the user shows a notice of each change of the link on every
-page, until that session dismisses it. A new login shows the changes of the last
-`GITHUB_NOTICE_DAYS`. The account page, the user's own and an approver's view of
-it, lists the newest 20 changes, and the server deletes each after
-`GITHUB_EVENTS_KEPT_DAYS`. The settings are in `http/settings.py`.
-
-The server sends no mail, so a notice reaches the user only on the site.
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), section
-4.6, asks for a notification to an address of the user.
+The account page, the user's own and an approver's view of it, lists the newest
+20 changes of the link, and the server deletes each after
+`GITHUB_EVENTS_KEPT_DAYS` (`http/settings.py`).
 
 Without the settings of a GitHub App the three routes answer 404 and no page
-offers to link an account, to log in or to register with one. The notices, a
-link and its changes still show, and the user or an approver can end the link.
+offers to link an account, to log in or to register with one. A link and
+its changes still show, and the user or an approver can end the link.
 
 ### Access control
 
