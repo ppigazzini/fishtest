@@ -461,13 +461,15 @@ order:
 4. Among them, the run with the highest `itp`.
 5. Among equals, the oldest run.
 
-The `itp` is the Gittins index of the run. The primary instance computes it for
-every unfinished run once a minute.
+The `itp` is the Gittins index of the run, plus a bonus for its idle hours. The
+primary instance computes it for every unfinished run once a minute.
 
 ### Formula of the itp
 
 ```
-itp = throughput * holding cost * game index / tc_ratio
+itp = index + 0.5 * idle hours
+
+index = throughput * holding cost * game index / tc_ratio
 
 game index = G(LLR, s) / G0 * (D / D2)^2     SPRT
 game index = 141000 / games left             others
@@ -475,6 +477,7 @@ game index = 141000 / games left             others
 
 | Term | Value |
 |------|-------|
+| idle hours | The hours since the last games of the run (`last_updated`), or since its return to the queue (`reopened`) if that is later; 0 while it has workers |
 | `throughput` | The percentage set on the run; below 1 it counts as 1, above 500 as 500 |
 | holding cost | What an hour of the wait of the run costs, against an hour of an STC for a gain |
 | `tc_ratio` | The cost of a game relative to STC: LTC is 6. A game shorter than that of an STC counts as 1, so a VSTC does not go before the STC and the LTC of a patch |
@@ -578,7 +581,7 @@ database.
 The chance of a new one is lower, because it counts the runs that their authors
 stop, most of them at an LLR below 0.
 
-### Rotation and failures
+### Rotation, failures and idle runs
 
 - A run that does not build would hold every worker that asks for a task. The
   first rule sends each of them to another run after one failure.
@@ -587,6 +590,19 @@ stop, most of them at an LLR below 0.
   such rule.
 - Most workers play the few runs with the highest `itp`. The other runs of the
   same `priority` wait, and a run can have no workers for days.
+- The bonus for the idle hours ends that wait. It is the time since the last
+  service in the weight of a queue: Li, Li and Eryilmaz, [Throughput-Optimal
+  Scheduling Design with Regular Service Guarantees in Wireless
+  Networks](https://arxiv.org/abs/1405.0625), Definition 2. Their Proposition 1,
+  that the queues stay stable, is for weights that are queue lengths, not for
+  the Gittins index.
+- The bonus is gone once a worker plays the run, so it gives a run with a low
+  index some games at times, not an early end. A bonus for the hours since the
+  submission would keep every old run before the new ones.
+- A modify or a purge can bring a finished run back to the queue. The hours
+  before that do not count: the run did not wait.
+- The rate of the bonus is a choice: a higher one shortens the longest wait and
+  spreads the workers over more runs.
 
 ## Validation
 

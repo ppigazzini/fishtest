@@ -1312,6 +1312,7 @@ runs_schema = Validator(
                 "last_updated": datetime_utc,
                 "tc_base": ufloat,
                 "rescheduled_from?": run_id,
+                "reopened?": ufloat,  # Unix time of the last return to the queue
                 "approved": bool,
                 "approver": username | Literal[""],
                 "finished": bool,

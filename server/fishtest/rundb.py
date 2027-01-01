@@ -119,6 +119,9 @@ SPSA_HOLDING_COST = 1.0
 # a gain.
 GAMES_OF_NEW_STC = 141_000
 
+# The itp that a run without workers gains for each hour since its last games.
+IDLE_BONUS = 0.5
+
 
 ACTIVE_RUNS_FEED_TTL_S = 5
 
@@ -413,6 +416,8 @@ class RunDb:
         run_id = str(run["_id"])
         with self.active_run_lock(run_id):
             self.unfinished_runs.add(run_id)
+            if run["finished"]:
+                run["reopened"] = time.time()
             run["deleted"] = False
             run["failed"] = False
             run["is_green"] = False
@@ -746,6 +751,9 @@ class RunDb:
         # set in stop_run(), purge_run()
         # cleared in purge_run(), set_active_run()
         new_run["is_yellow"] = False
+
+        # "reopened", absent in a new run
+        # set in set_active_run() of a finished run
 
         if rescheduled_from:
             new_run["rescheduled_from"] = rescheduled_from
@@ -1499,7 +1507,7 @@ class RunDb:
         return [merged_rows[skip : skip + limit], total_count]
 
     def calc_itp(self, run):
-        """Set the itp of the run, its Gittins index.
+        """Set the itp of the run: its Gittins index and an idle bonus.
 
         A worker plays the run with the highest itp. The index of a new STC for a
         gain, with bounds 2 normalized Elo apart, is its throughput.
@@ -1528,8 +1536,15 @@ class RunDb:
         # The throughput is a percentage that weighs the holding cost, and the work
         # of a game is in proportion to the TC ratio. Don't boost VSTC tests.
         throughput = max(min(args["throughput"], 500), 1)
-        index = game_index * throughput * holding_cost / max(tc_ratio, 1.0)
-        args["itp"] = index
+        itp = game_index * throughput * holding_cost / max(tc_ratio, 1.0)
+
+        # The bonus ends the wait of a run with a low index. It is gone once a worker
+        # plays the run, so an old run does not stay in front. A finished run does not
+        # wait, so the hours before its return to the queue do not count.
+        if not run["workers"]:
+            since = max(run["last_updated"].timestamp(), run.get("reopened", 0))
+            itp += IDLE_BONUS * (time.time() - since) / 3600
+        args["itp"] = itp
 
     # Caps concurrent /api/request_task threadpool usage to
     # TASK_SEMAPHORE_SIZE (5) out of THREADPOOL_TOKENS (200).

@@ -482,7 +482,7 @@ class CreateRunDBTest(unittest.TestCase):
         )
         return {**sprt, "llr": llr}
 
-    def _itp(self, *, games=0, **args):
+    def _itp(self, *, games=0, workers=1, idle_hours=0, **args):
         """Return the itp of a fresh STC SPRT that `args` changes."""
         run = {
             "args": {
@@ -495,6 +495,8 @@ class CreateRunDBTest(unittest.TestCase):
                 **args,
             },
             "results": {"wins": 0, "losses": 0, "draws": games},
+            "workers": workers,
+            "last_updated": datetime.now(UTC) - timedelta(hours=idle_hours),
         }
         self.rundb.calc_itp(run)
         return run["args"]["itp"]
@@ -596,6 +598,47 @@ class CreateRunDBTest(unittest.TestCase):
             self.rundb.calc_itp(case)
             run_args_schema.validate(args)
             self.assertIs(type(args["itp"]), float)
+
+    def test_26_a_run_without_workers_gains_itp_until_it_is_served(self):
+        low = {"sprt": self._sprt(llr=-1.0), "games": 100_000}
+        for args in (low, {"sprt": None}, {"spsa": {}}, {"throughput": 400}):
+            with self.subTest(args=args):
+                served = self._itp(**args)
+                self.assertAlmostEqual(self._itp(idle_hours=48, **args), served)
+                for hours in (0, 1, 48):
+                    itp = self._itp(workers=0, idle_hours=hours, **args)
+                    self.assertAlmostEqual(itp, served + 0.5 * hours, places=3)
+        # A run with a low LLR goes before a new one after some days, not hours.
+        fresh = self._itp(workers=0)
+        self.assertLess(self._itp(workers=0, idle_hours=24, **low), fresh)
+        self.assertGreater(self._itp(workers=0, idle_hours=7 * 24, **low), fresh)
+
+    def test_36_the_time_a_run_was_finished_is_not_idle(self):
+        run_id = self._create_test_run()
+        run = self.rundb.get_run(run_id)
+        run["tasks"] = []
+        run["approved"], run["approver"] = True, "SomeApprover"
+        run["last_updated"] = datetime.now(UTC) - timedelta(days=20)
+        self.rundb.calc_itp({**run, "args": (args := {**run["args"]}), "workers": 1})
+
+        def idle_bonus():
+            self.rundb.calc_itp(run)
+            runs_schema.validate(run)
+            return run["args"]["itp"] - args["itp"]
+
+        waiting = 20 * 24 * 0.5
+        self.assertAlmostEqual(idle_bonus(), waiting, delta=0.1)
+        # A modify of a run in the queue keeps its wait.
+        self.rundb.set_active_run(run)
+        self.assertAlmostEqual(idle_bonus(), waiting, delta=0.1)
+        # A modify or a purge of a finished run starts a new one.
+        self.rundb.set_inactive_run(run)
+        self.rundb.set_active_run(run)
+        self.assertAlmostEqual(idle_bonus(), 0.0, delta=0.1)
+        # The run has it in the database, for a restart of the server.
+        self.rundb.run_cache.flush_all()
+        run = self.rundb.runs.find_one({"_id": run["_id"]})
+        self.assertAlmostEqual(idle_bonus(), 0.0, delta=0.1)
 
     def test_30_finish(self):
         run_id = self._create_test_run()
