@@ -1090,10 +1090,12 @@ class RunDb:
         for run in unfinished_runs:
             state = "active" if run["workers"] > 0 else "pending"
             runs[state].append(run)
+        # The order in which workers take the runs
         runs["pending"].sort(
             key=lambda run: (
-                run["args"]["priority"],
-                run["args"]["itp"] if "itp" in run["args"] else 100.0,
+                -run["args"]["priority"],
+                -run["args"].get("itp", 100.0),
+                run["start_time"],
             )
         )
         runs["active"].sort(

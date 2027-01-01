@@ -3276,7 +3276,7 @@ def _build_tests_run_tables_fragment_context(
                 allow_github_api_calls=allow_github_api_calls,
             ),
             "show_delete": True,
-            "empty_text": "No paused tests",
+            "empty_text": "No queued tests",
         },
         {
             "tbody_id": "failed-tbody",
@@ -3314,7 +3314,7 @@ def _build_tests_run_tables_fragment_context(
         },
         {
             "id": "paused-count",
-            "text": f"Paused - {len(paused_runs)} tests",
+            "text": f"Queued - {len(paused_runs)} tests",
         },
         {
             "id": "active-count",

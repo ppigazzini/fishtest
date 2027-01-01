@@ -834,7 +834,8 @@ class TestHttpBoundary(unittest.TestCase):
 
             self.assertEqual(response.status_code, 200)
             self.assertIn("No tests pending approval", response.text)
-            self.assertIn("No paused tests", response.text)
+            self.assertIn("No queued tests", response.text)
+            self.assertIn("Queued - 0 tests", response.text)
             self.assertIn("No failed tests on this page", response.text)
             self.assertIn("No active tests", response.text)
             self.assertIn("colspan=20>No tests pending approval</td>", response.text)

@@ -747,6 +747,16 @@ Behavior notes:
 - Machines sorting is fully server-authoritative; there is no client-side
    header sorter.
 
+## Queued runs
+
+The Queued table of `/tests` and `/tests/user/{username}` lists the approved
+runs that no worker plays, and the Pending approval table those that wait for an
+approval. Both are in the order in which workers take the runs: the highest
+`priority` first, then the highest `itp`, then the oldest. See [Scheduling of
+runs](architecture.md#scheduling-of-runs).
+
+The ids, the cookies and the status of the queued runs use the name `paused`.
+
 ## Active runs type filter
 
 The Active runs panel on `/tests` provides client-side checkboxes for

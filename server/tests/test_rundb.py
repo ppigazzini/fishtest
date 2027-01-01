@@ -1435,6 +1435,26 @@ class CreateRunDBTest(unittest.TestCase):
         itps = self._update_itp(waiting, {"args": {"username": "cc"}})
         self.assertAlmostEqual(itps[0], 1.02 * itps[1])
 
+    def test_34_the_pending_runs_are_in_the_order_of_the_workers(self):
+        start = datetime(2027, 1, 1, tzinfo=UTC)
+        # The priority, the itp and the hour of the start of each run.
+        order = [(1, 10.0, 3), (0, 90.0, 2), (0, 80.0, 0), (0, 80.0, 1), (-1, 300.0, 0)]
+        runs = [
+            {
+                "workers": 0,
+                "args": {"priority": priority, "itp": itp},
+                "start_time": start + timedelta(hours=hour),
+            }
+            for priority, itp, hour in order
+        ]
+        shuffled = random.Random(1).sample(runs, len(runs))
+        self.assertNotEqual(shuffled, runs)
+        with mock.patch.object(
+            self.rundb, "get_unfinished_runs", return_value=shuffled
+        ):
+            pending = self.rundb.aggregate_unfinished_runs()[0]["pending"]
+        self.assertEqual(pending, runs)
+
 
 class UpdateBooksTest(unittest.TestCase):
     BOOK = {
