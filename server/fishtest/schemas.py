@@ -1241,7 +1241,7 @@ run_args_schema = intersection(
         "master_repo?": github_repo,  # present only when non-standard (rare)
         "auto_purge": bool,
         "throughput": uint,  # a percentage
-        "itp": ufloat,  # throughput after the scheduler's adjustments
+        "itp": ufloat,  # the index the scheduler orders the runs by
         "priority": integer,
         "adjudication": bool,
         "arch_filter?": regex_pattern,
@@ -1416,6 +1416,10 @@ unfinished_runs_schema = Validator(set[Annotated[object, run_id]])
 worker_runs_entry_schema = Validator({"last_run": run_id, run_id: True})
 
 worker_runs_schema = Validator({short_worker_name: worker_runs_entry_schema})
+
+worker_failed_runs_schema = Validator(
+    {short_worker_name: Annotated[set[Annotated[object, run_id]], at.MinLen(1)]}
+)
 
 
 def total_is_white_plus_black(book_doc):

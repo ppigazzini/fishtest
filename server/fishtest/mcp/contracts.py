@@ -47,9 +47,9 @@ RELATED_RUNS_MAX = 100
 # to it: the index on an author's runs reads that window alone, so a prolific
 # author's runs stay within the time bound.
 RELATED_WINDOW_DAYS = 90
-# The first day every run stores its throughput as a share of cores: the runs
+# The first day every run stores its throughput as a percentage: the runs
 # started before it store games per hour, the last of them on 2019-12-12.
-THROUGHPUT_SHARE_SINCE = "2019-12-13"
+THROUGHPUT_PERCENT_SINCE = "2019-12-13"
 
 # The hints a client may act on: every tool here reads, and reads only this
 # server's data.
@@ -313,18 +313,19 @@ RUN_SUMMARY = {
             "description": (
                 "How urgently workers take the run: a worker plays the first run"
                 " it can of the highest priority, so a run of a lower priority"
-                " gets a worker only where no run above it can use one; 0 is"
-                " normal, and a run below 0 is held back"
+                " gets a worker only where no run above it can use one, or where"
+                " the worker failed those; 0 is normal, and a run below 0 is held"
+                " back"
             ),
         },
         "throughput": {
             "type": "integer",
             "minimum": 0,
             "description": (
-                "The share of cores the run asks for among the runs of its"
-                " priority, as a percentage of a normal run's at the same time"
-                " control: 100 is normal; absent for a run started before"
-                f" {THROUGHPUT_SHARE_SINCE}, which stores games per hour, and"
+                "The weight of the run in the order of the runs of its"
+                " priority, as a percentage of a normal run's: 100 is normal, and"
+                " a higher one is served earlier; absent for a run started before"
+                f" {THROUGHPUT_PERCENT_SINCE}, which stores games per hour, and"
                 " for a negative value"
             ),
         },

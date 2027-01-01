@@ -1,11 +1,13 @@
 """Test RunDb persistence and run lifecycle behavior."""
 
+import copy
 import gzip
 import json
 import random
 import sys
 import unittest
 from datetime import UTC, datetime, timedelta
+from itertools import product
 from unittest import mock
 
 import test_support
@@ -16,7 +18,13 @@ from pymongo.errors import ExecutionTimeout
 import fishtest.github_api as gh
 from fishtest.api import WORKER_VERSION
 from fishtest.run_cache import Prio
-from fishtest.schemas import REPORT_LIMIT, books_schema, runs_schema
+from fishtest.schemas import (
+    FLOAT_MAX,
+    REPORT_LIMIT,
+    books_schema,
+    run_args_schema,
+    runs_schema,
+)
 from fishtest.spsa_handler import _pack_flips, _unpack_flips
 from fishtest.stats import stat_util
 
@@ -462,6 +470,132 @@ class CreateRunDBTest(unittest.TestCase):
 
         self.rundb.set_inactive_run(self.rundb.get_run(run_id))
         runs_schema.validate(self.rundb.get_run(run_id), limit=1)
+
+    def _sprt(self, elo0=0.0, elo1=2.0, llr=0.0):
+        sprt = stat_util.SPRT(
+            alpha=0.05,
+            beta=0.05,
+            elo0=elo0,
+            elo1=elo1,
+            elo_model="normalized",
+            batch_size=8,
+        )
+        return {**sprt, "llr": llr}
+
+    def _itp(self, *, games=0, **args):
+        """Return the itp of a fresh STC SPRT that `args` changes."""
+        run = {
+            "args": {
+                "username": "author",
+                "tc": "10+0.1",
+                "threads": 1,
+                "throughput": 100,
+                "num_games": 800_000,
+                **({} if "spsa" in args else {"sprt": self._sprt()}),
+                **args,
+            },
+            "results": {"wins": 0, "losses": 0, "draws": games},
+        }
+        self.rundb.calc_itp(run)
+        return run["args"]["itp"]
+
+    def test_22_the_itp_is_the_index_over_the_cost_of_a_game(self):
+        self.assertAlmostEqual(self._itp(), 100.0)
+        self.assertAlmostEqual(self._itp(throughput=50), 50.0)
+        self.assertAlmostEqual(self._itp(throughput=1000), 500.0)
+        self.assertAlmostEqual(self._itp(throughput=0), 1.0)
+        # The holding cost of each type of SPRT, over its TC ratio. The ratios 2
+        # and 5 are the last ones of their types.
+        for tc, threads, itp in (
+            ("10+0.1", 2, 100.0 / 2),
+            ("5+0.05", 8, 100.0 / 4),
+            ("10+0.1", 5, 100.0 / 5),
+            ("20+0.2", 8, 600.0 / 16),
+            ("180+1.8", 1, 600.0 / 18),
+            ("60+0.6", 8, 600.0 / 48),
+            # A VSTC has no boost.
+            ("5+0.05", 1, 100.0),
+            ("1+0.01", 1, 100.0),
+        ):
+            with self.subTest(tc=tc, threads=threads):
+                self.assertAlmostEqual(self._itp(tc=tc, threads=threads), itp)
+        # The table of a new SPRT in docs/architecture.md
+        simplification = self._sprt(elo0=-1.75, elo1=0.25)
+        for tc, gain, simplify in (("10+0.1", 100, 119), ("60+0.6", 360, 177)):
+            with self.subTest(tc=tc):
+                self.assertEqual(round(self._itp(tc=tc)), gain)
+                self.assertEqual(round(self._itp(tc=tc, sprt=simplification)), simplify)
+        fresh = self._itp(games=30_000)
+        near_pass = self._itp(sprt=self._sprt(llr=2.5), games=30_000)
+        self.assertGreater(near_pass, 2 * fresh)
+        low = self._itp(sprt=self._sprt(llr=-1.0), games=30_000)
+        self.assertLess(low, fresh)
+        # An LTC is the last stage of its patch, and an STC is not. The ratio 7 is
+        # the last one of an LTC.
+        ltc = self._itp(tc="60+0.6")
+        self.assertGreater(ltc, 100.0)
+        self.assertAlmostEqual(self._itp(threads=7) * 7, ltc * 6)
+        self.assertLess(self._itp(threads=8), 100.0)
+        ltc = self._itp(tc="60+0.6", games=30_000)
+        near_pass = self._itp(tc="60+0.6", sprt=self._sprt(llr=2.5), games=30_000)
+        self.assertGreater(near_pass, 10 * ltc)
+
+    def test_23_a_patch_for_a_gain_costs_four_times_a_simplification(self):
+        simplification = self._sprt(-1.75, 0.25)
+        for tc, games, llr in (("10+0.1", 0, 0.0), ("60+0.6", 30_000, 1.0)):
+            args = {"tc": tc, "games": games, "sprt": self._sprt(-1.75, 0.25, llr)}
+            with self.subTest(tc=tc):
+                itp = self._itp(**args)
+                with mock.patch("fishtest.rundb.SIMPLIFICATION_HOLDING_COST", 1.0):
+                    self.assertAlmostEqual(self._itp(**args), 4 * itp)
+        # A new LTC for a gain goes before that of a simplification.
+        ltc = self._itp(tc="60+0.6")
+        self.assertGreater(ltc, self._itp(tc="60+0.6", sprt=simplification))
+        # The types of few runs do not tell the two apart.
+        for tc in ("5+0.05", "20+0.2"):
+            with self.subTest(tc=tc):
+                args = {"tc": tc, "threads": 8}
+                itp = self._itp(sprt=simplification, **args)
+                self.assertAlmostEqual(itp, self._itp(**args))
+
+    def test_24_the_itp_of_a_run_with_no_sprt_is_over_the_games_left(self):
+        for args in ({"sprt": None}, {"spsa": {}}):
+            fresh = self._itp(num_games=60_000, **args)
+            half = self._itp(num_games=60_000, games=30_000, **args)
+            self.assertAlmostEqual(half, 2 * fresh)
+        # With 141000 games left the ratio to a new STC is the holding cost.
+        self.assertAlmostEqual(self._itp(sprt=None, num_games=141_000), 350.0)
+        self.assertAlmostEqual(self._itp(spsa={}, num_games=141_000), 100.0)
+        # An SPRT whose bounds are equal ends at its last game too.
+        equal = {"sprt": self._sprt(elo0=1.0, elo1=1.0), "num_games": 60_000}
+        self.assertAlmostEqual(self._itp(games=30_000, **equal), 2 * self._itp(**equal))
+
+    def test_25_every_run_the_schema_admits_gets_an_itp_it_admits(self):
+        # A run whose itp is not finite has no place in the order of the runs,
+        # and an error in one run stops the update of all.
+        run = copy.deepcopy(self.rundb.get_run(self._create_test_run()))
+        shapes = [{}]
+        shapes += [
+            {"sprt": self._sprt(elo0, elo1, llr)}
+            for elo0, elo1 in ((0.0, 0.0), (2.0, 0.0), (-FLOAT_MAX, FLOAT_MAX))
+            for llr in (0.0, -FLOAT_MAX, FLOAT_MAX)
+        ]
+        tcs = ("0", "10+0.1", "9" * 308)
+        for shape, tc, threads, throughput, games in product(
+            shapes, tcs, (1, 1024), (0, 10**9), (0, 10**9)
+        ):
+            args = {
+                **run["args"],
+                **shape,
+                "tc": tc,
+                "threads": threads,
+                "throughput": throughput,
+            }
+            case = {**run, "args": args, "results": {**run["results"], "wins": games}}
+            run_args_schema.validate(args)
+            self.rundb.calc_itp(case)
+            run_args_schema.validate(args)
+            self.assertIs(type(args["itp"]), float)
 
     def test_30_finish(self):
         run_id = self._create_test_run()

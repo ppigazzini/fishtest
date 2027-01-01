@@ -30,6 +30,7 @@ try:
         ACTION_MESSAGE_SIZE,
         ACTION_QUERY_LIST_MAX,
         ANONYMOUS_ACTIONS_RUN_IDS_MAX,
+        worker_failed_runs_schema,
     )
     from fishtest.util import worker_name
 except ModuleNotFoundError:  # pragma: no cover
@@ -135,6 +136,7 @@ class TestHttpApi(unittest.TestCase):
         self.rundb.unfinished_runs.clear()
         self.rundb.wtt_map.clear()
         self.rundb.worker_runs.clear()
+        self.rundb.worker_failed_runs.clear()
         self.rundb.connections_counter.clear()
 
     def _payload(self, *, password: str, worker_info: dict | None = None) -> dict:
@@ -572,6 +574,125 @@ class TestHttpApi(unittest.TestCase):
         self.assertEqual(run["workers"], 1)
         self.assertEqual(run["cores"], self.worker_info["concurrency"])
         self.assertTrue(run["tasks"][body["task_id"]]["active"])
+
+    def test_request_task_serves_the_run_with_the_highest_index(self):
+        self._stop_all_runs()
+        # A run that has cores keeps its place, and the oldest of equals is first. The
+        # order is not the one in which the runs are created.
+        runs = [(-1, 90.0, 0), (0, 20.0, 0), (0, 30.0, 8), *4 * [(0, 20.0, 0)]]
+        runs.append((1, 5.0, 8))
+        order = [7, 2, 1, 3, 4, 5, 6, 0]
+        run_ids = [self._create_run() for _ in runs]
+        for run_id, (priority, itp, cores) in zip(run_ids, runs, strict=True):
+            run = self.rundb.get_run(run_id)
+            run["args"]["priority"] = priority
+            run["args"]["itp"] = itp
+            run["cores"] = cores
+
+        served = []
+        for _ in run_ids:
+            response = self.client.post(
+                "/api/request_task", json=self._payload(password=self.password)
+            )
+            run_id = str(response.json()["run"]["_id"])
+            served.append(run_id)
+            self.rundb.get_run(run_id)["approved"] = False
+            self.rundb.wtt_map.clear()
+        self.assertEqual([run_ids.index(run_id) for run_id in served], order)
+
+    def _served_run(self):
+        response = self.client.post(
+            "/api/request_task", json=self._payload(password=self.password)
+        )
+        body = response.json()
+        return str(body["run"]["_id"]), body["task_id"]
+
+    def _end_task(self, path, run_id, task_id):
+        return self.client.post(
+            path,
+            json={
+                **self._payload(password=self.password),
+                "run_id": run_id,
+                "task_id": task_id,
+                "message": "failed for test",
+            },
+        )
+
+    def test_request_task_moves_a_worker_from_the_runs_it_failed(self):
+        self._stop_all_runs()
+        run_ids = [self._create_run(num_games=100_000) for _ in range(3)]
+        for run_id, priority in zip(run_ids, (1, 0, 0), strict=True):
+            self.rundb.get_run(run_id)["args"]["priority"] = priority
+
+        # A stop that is not authorized is a failure of the worker too.
+        for path, run_id, status in (
+            ("/api/failed_task", run_ids[0], 200),
+            ("/api/stop_run", run_ids[1], 401),
+        ):
+            served, task_id = self._served_run()
+            self.assertEqual(served, run_id)
+            self.assertEqual(self._end_task(path, run_id, task_id).status_code, status)
+        served, task_id = self._served_run()
+        self.assertEqual(served, run_ids[2])
+
+        # A task that ends without a failure clears the memory.
+        self.rundb.set_inactive_task(task_id, self.rundb.get_run(served))
+        served, task_id = self._served_run()
+        self.assertEqual(served, run_ids[0])
+
+        # A run that failed is served when the worker can play no other.
+        self._end_task("/api/failed_task", served, task_id)
+        for run_id in run_ids[1:]:
+            self.rundb.get_run(run_id)["approved"] = False
+        served, task_id = self._served_run()
+        self.assertEqual(served, run_ids[0])
+
+        # It is not a failed run once a task of it ends without a failure.
+        self.rundb.set_inactive_task(task_id, self.rundb.get_run(served))
+        self.rundb.get_run(run_ids[1])["approved"] = True
+        self.assertEqual(self._served_run()[0], run_ids[0])
+
+        # A worker that starts again with a task open plays the same run, and the end
+        # of the open task is a failure until the new one ends without any.
+        served, task_id = self._served_run()
+        self.assertEqual(served, run_ids[0])
+        self.assertFalse(self.rundb.get_run(served)["tasks"][task_id - 1]["active"])
+        self.rundb.set_inactive_task(task_id, self.rundb.get_run(served))
+        self.assertEqual(self._served_run()[0], run_ids[0])
+        worker_failed_runs_schema.validate(self.rundb.worker_failed_runs)
+
+    def test_request_task_rotates_a_worker_over_the_runs(self):
+        self._stop_all_runs()
+        run_ids = [self._create_run() for _ in range(3)]
+
+        def play(times):
+            served = []
+            for _ in range(times):
+                run_id, task_id = self._served_run()
+                self.rundb.set_inactive_task(task_id, self.rundb.get_run(run_id))
+                served.append(run_ids.index(run_id))
+            return served
+
+        for run_id, itp in zip(run_ids, (100.0, 200.0, 300.0), strict=True):
+            self.rundb.get_run(run_id)["args"]["itp"] = itp
+        self.assertEqual(play(4), [2, 1, 2, 1])
+        # The priority comes before the rotation.
+        self.rundb.get_run(run_ids[0])["args"]["priority"] = 1
+        self.assertEqual(play(2), [0, 0])
+        # A worker that can play one run plays it again.
+        for run_id in run_ids[1:]:
+            self.rundb.get_run(run_id)["approved"] = False
+        self.rundb.get_run(run_ids[0])["args"]["priority"] = 0
+        self.assertEqual(play(2), [0, 0])
+
+    def test_clean_worker_runs_forgets_the_failures_of_a_worker_that_left(self):
+        run_id = self._create_run()
+        self._end_task("/api/failed_task", *self._served_run())
+        self.rundb.clean_worker_runs()
+        self.assertTrue(self.rundb.worker_failed_runs)
+        self.rundb.set_inactive_run(self.rundb.get_run(run_id))
+        self.rundb.clean_worker_runs()
+        self.assertFalse(self.rundb.worker_failed_runs)
 
     def test_request_task_blocked_worker_is_application_error(self):
         if worker_name is None:  # pragma: no cover

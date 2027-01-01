@@ -640,15 +640,15 @@ class TestMcpContracts(unittest.TestCase):
             del run["args"][field]
             self.assertNotIn(mcp_tools.run_summary(run), returns, field)
 
-    def test_a_summary_holds_a_throughput_only_as_a_share_of_cores(self):
-        # A run started before the share replaced games per hour stores that
-        # unit, and a negative value, as a run of 2016 stores, is no share:
-        # the summary leaves throughput out and is published.
+    def test_a_summary_holds_a_throughput_only_as_a_percentage(self):
+        # A run started before the percentage replaced games per hour stores
+        # that unit, and a negative value, as a run of 2016 stores, is no
+        # percentage: the summary leaves throughput out and is published.
         returns = CONTRACTS["get_run"].returns
-        first = datetime.fromisoformat(mcp_contracts.THROUGHPUT_SHARE_SINCE)
+        first = datetime.fromisoformat(mcp_contracts.THROUGHPUT_PERCENT_SINCE)
         first = first.replace(tzinfo=UTC)
         stored = {
-            "a share": (first, 50),
+            "a percentage": (first, 50),
             "games per hour": (first - timedelta(microseconds=1), 3000),
             "a negative value": (first, -1),
         }
@@ -658,11 +658,12 @@ class TestMcpContracts(unittest.TestCase):
             run["args"]["throughput"] = throughput
             summary = mcp_tools.run_summary(run)
             self.assertIn(summary, returns, name)
-            self.assertEqual(
-                summary.get("throughput"), 50 if name == "a share" else None, name
-            )
+            expected = 50 if name == "a percentage" else None
+            self.assertEqual(summary.get("throughput"), expected, name)
         description = mcp_contracts.RUN_SUMMARY["properties"]["throughput"]
-        self.assertIn(mcp_contracts.THROUGHPUT_SHARE_SINCE, description["description"])
+        self.assertIn(
+            mcp_contracts.THROUGHPUT_PERCENT_SINCE, description["description"]
+        )
         self.assertNotIn("throughput", mcp_contracts.RUN_SUMMARY["required"])
 
     def test_a_time_a_summary_writes_fills_a_window_bound(self):

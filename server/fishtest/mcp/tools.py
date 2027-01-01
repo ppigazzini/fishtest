@@ -41,7 +41,7 @@ from fishtest.mcp.contracts import (
     RELATED_WINDOW_DAYS,
     RELATIONS,
     TEXT_MAX,
-    THROUGHPUT_SHARE_SINCE,
+    THROUGHPUT_PERCENT_SINCE,
     WORKERS_PAGE_SIZE,
 )
 from fishtest.rundb import ARCH_SEARCH_TIMEOUT, RUN_KINDS
@@ -117,15 +117,15 @@ def _count(value: Any) -> int | None:
     return None
 
 
-# The first time every run stores its throughput as a share of cores.
-_SHARE_SINCE = datetime.fromisoformat(THROUGHPUT_SHARE_SINCE).replace(tzinfo=UTC)
+# The first time every run stores its throughput as a percentage.
+_PERCENT_SINCE = datetime.fromisoformat(THROUGHPUT_PERCENT_SINCE).replace(tzinfo=UTC)
 
 
-def _share(run: dict[str, Any]) -> int | None:
-    # A run's throughput as the share of cores it asks for: a run started
-    # before the share replaced games per hour stores that unit, and a
-    # negative value is no share.
-    if run["start_time"] < _SHARE_SINCE:
+def _throughput(run: dict[str, Any]) -> int | None:
+    # A run's throughput as a percentage of a normal run's: a run started
+    # before the percentage replaced games per hour stores that unit, and a
+    # negative value is no percentage.
+    if run["start_time"] < _PERCENT_SINCE:
         return None
     return _count(run["args"].get("throughput"))
 
@@ -208,9 +208,9 @@ def run_summary(run: dict[str, Any]) -> dict[str, Any]:
         **_published(run, _RUN_FIELDS),
         "results": {key: results[key] for key in _RESULT_FIELDS if key in results},
     }
-    share = _share(run)
-    if share is not None:
-        summary["throughput"] = share
+    throughput = _throughput(run)
+    if throughput is not None:
+        summary["throughput"] = throughput
     if "arch_filter" in summary:
         arches = admitted_arches(summary["arch_filter"])
         if arches is not None:

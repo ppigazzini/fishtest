@@ -367,6 +367,9 @@ class WorkerApi(GenericApi):
                     self.request.rundb.stop_run(self.run_id())
                 else:
                     self.request.rundb.set_inactive_task(self.task_id(), run)
+                    self.request.rundb.remember_failed_run(
+                        self.run_id(), self.task()["worker_info"]
+                    )
             else:
                 error = f"Run {self.run_id()} is already finished"
         self.handle_error(error, status_code=401)

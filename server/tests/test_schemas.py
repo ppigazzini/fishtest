@@ -1067,6 +1067,13 @@ class TestInternalStructures(unittest.TestCase):
             )
         )
 
+    def test_a_worker_in_the_failed_runs_failed_a_run(self):
+        worker = "host-4cores-abcd1234"
+        s.worker_failed_runs_schema.validate({})
+        s.worker_failed_runs_schema.validate({worker: {RUN_ID}})
+        for failed in ({worker: set()}, {worker: [RUN_ID]}, {worker: {"nonsense"}}):
+            self.assertFalse(s.worker_failed_runs_schema.is_valid(failed), failed)
+
     def test_github_commit_payloads_state_what_a_reader_needs(self):
         head = {
             "sha": "a" * 40,

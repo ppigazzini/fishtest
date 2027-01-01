@@ -220,12 +220,13 @@ pentanomial where the run holds one and from its wins, draws and losses where
 it does not. `LOS` is the likelihood of superiority, from 0 to 1.
 
 A worker plays the first run it can of the highest `priority`, so a run of a
-lower priority gets a worker only where no run above it can use one: 0 is
-normal, and a run below 0 is held back. Among the runs of one priority,
-`throughput` is the share of cores a run asks for, as a percentage of a normal
-run's at the same time control. A run started before 2019-12-13 stores games
-per hour there, and its summary holds no `throughput`; nor does a run storing
-a negative value.
+lower priority gets a worker only where no run above it can use one, or where
+the worker failed those: 0 is normal, and a run below 0 is held back. Among the
+runs of one priority, `throughput` weighs the place of a run in the order, as a
+percentage of a normal run's.
+[Scheduling of runs](architecture.md#scheduling-of-runs) states the order. A run
+started before 2019-12-13 stores games per hour there, and its summary holds no
+`throughput`; nor does a run storing a negative value.
 
 `list_active_workers` lists the workers the machines page lists: one row for
 each task of an active run a worker is playing. A row holds the worker's

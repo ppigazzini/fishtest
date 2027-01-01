@@ -44,9 +44,11 @@ from fishtest.schemas import (
     pgns_schema,
     runs_schema,
     unfinished_runs_schema,
+    worker_failed_runs_schema,
     worker_runs_schema,
     wtt_map_schema,
 )
+from fishtest.stats.gittins import is_simplification, sprt_index
 from fishtest.stats.stat_util import SPRT_elo
 from fishtest.userdb import UserDb
 from fishtest.util import (
@@ -96,6 +98,26 @@ RUN_KINDS = {
     "spsa": {"args.spsa": {"$exists": True}},
     "fixed": {"args.sprt": {"$exists": False}, "args.spsa": {"$exists": False}},
 }
+
+# The holding cost of a run: what an hour of its wait costs, against an hour of the
+# wait of an STC for a gain. The costs are a choice for one goal, the gainer PR mean
+# time: from the submission of the STC of a patch for a gain to the pass of its LTC.
+# The two tests are one job, with one cost. An SPRT takes the first entry whose TC
+# ratio is not below its own.
+SPRT_HOLDING_COSTS = (
+    (2.0, "STC", 1.0),
+    (5.0, "SMP-STC", 1.0),
+    (7.0, "LTC", 1.0),
+    (math.inf, "longer", 6.0),  # SMP-LTC, VLTC and longer
+)
+# The part of that cost for the STC and the LTC of a simplification. They pass more
+# often than those for a gain, and would go first at the same cost.
+SIMPLIFICATION_HOLDING_COST = 0.25
+FIXED_GAMES_HOLDING_COST = 3.5
+SPSA_HOLDING_COST = 1.0
+# With this many games left, a run with no SPRT has the index per game of a new STC for
+# a gain.
+GAMES_OF_NEW_STC = 141_000
 
 
 ACTIVE_RUNS_FEED_TTL_S = 5
@@ -150,6 +172,8 @@ class RunDb:
         self._base_url_set = bool(url)
 
         self.worker_runs_lock = threading.Lock()
+        # The runs each worker failed since its last task without a failure.
+        self.worker_failed_runs = {}
 
         self.request_task_lock = threading.Lock()
         self.scheduler = None
@@ -206,8 +230,15 @@ class RunDb:
             for k, v in wr.items():
                 if len(v) == 1 and v["last_run"] not in self.unfinished_runs:
                     del self.worker_runs[k]
+            for k in self.worker_failed_runs.keys() - self.worker_runs.keys():
+                del self.worker_failed_runs[k]
 
         self.kvstore["worker_runs"] = self.worker_runs
+
+    def remember_failed_run(self, run_id, worker_info):
+        my_name = worker_name(worker_info, short=True)
+        with self.worker_runs_lock:
+            self.worker_failed_runs.setdefault(my_name, set()).add(run_id)
 
     def update_books(self):
         books = None
@@ -291,6 +322,9 @@ class RunDb:
                 )
             with self.worker_runs_lock:
                 worker_runs_schema.validate(self.worker_runs, limit=REPORT_LIMIT)
+                worker_failed_runs_schema.validate(
+                    self.worker_failed_runs, limit=REPORT_LIMIT
+                )
             books_schema.validate(self.books, limit=REPORT_LIMIT)
         except ValidationError as e:
             message = f"Validation of internal data structures failed: {str(e)}"
@@ -304,12 +338,8 @@ class RunDb:
         with self.unfinished_runs_lock:
             unfinished_runs = [self.get_run(run_id) for run_id in self.unfinished_runs]
 
-        user_active = [
-            run["args"].get("username") for run in unfinished_runs if run["workers"] > 0
-        ]
-
         for run in unfinished_runs:
-            self.calc_itp(run, user_active.count(run["args"].get("username")))
+            self.calc_itp(run)
             self.buffer(run)
 
     def clean_wtt_map(self):
@@ -631,7 +661,7 @@ class RunDb:
             "tests_repo": gh.canonicalize_repo_url(tests_repo),
             "auto_purge": auto_purge,
             "throughput": throughput,
-            "itp": 100.0,  # internal throughput
+            "itp": 100.0,  # that of a new STC for a gain, until calc_itp sets it
             "priority": priority,
             "adjudication": adjudication,
         }
@@ -1468,34 +1498,38 @@ class RunDb:
 
         return [merged_rows[skip : skip + limit], total_count]
 
-    def calc_itp(self, run, count):
-        # Tests default to 100% base throughput, but we have several adjustments behind the scenes to get internal throughput.
-        base_tp = run["args"]["throughput"]
-        itp = base_tp = max(min(base_tp, 500), 1)  # Sanity check
+    def calc_itp(self, run):
+        """Set the itp of the run, its Gittins index.
 
-        # The primary adjustment is derived from a power law of test TC relative to STC,
-        # so that long TCs compromise between worse latency and chewing too many cores.
-        tc_ratio = get_tc_ratio(run["args"]["tc"], run["args"]["threads"])
-        if tc_ratio > 1:  # Don't boost VSTC tests
-            # LTC/STC tc_ratio = 6, target latency ratio = 3/2,
-            # --> LTC itp = 4 --> power = log(4)/log(6) ~ 0.774
-            itp *= tc_ratio**0.774
-
-        # The second adjustment is a multiplicative malus for too many active runs
-        itp *= 36.0 / (36.0 + count * count)
-
-        # Latency focus: max +100% bonus at 200k games
-        # (At current default bounds, 200k games is a typical neutral-elo duration)
+        A worker plays the run with the highest itp. The index of a new STC for a
+        gain, with bounds 2 normalized Elo apart, is its throughput.
+        """
+        args = run["args"]
+        tc_ratio = get_tc_ratio(args["tc"], args["threads"])
         r = run["results"]
-        n = r["wins"] + r["losses"] + r["draws"]
-        add_bonus = min(n / 200_000, 1.0)
+        games = r["wins"] + r["losses"] + r["draws"]
+        games_left = max(args["num_games"] - games, 1)
 
-        # Small bonus for high LLR (more for strong-gainer bounds)
-        if sprt := run["args"].get("sprt"):
-            if sprt.get("llr", 0.0) > 2.0:
-                add_bonus += 0.1 + 0.1 * (sprt.get("elo0", 0.0) > 0.0)
+        if sprt := args.get("sprt"):
+            tc_type, holding_cost = next(
+                (name, cost)
+                for limit, name, cost in SPRT_HOLDING_COSTS
+                if tc_ratio <= limit
+            )
+            if is_simplification(tc_type, sprt):
+                holding_cost *= SIMPLIFICATION_HOLDING_COST
+            game_index = sprt_index(tc_type, sprt, games, games_left)
+        else:
+            holding_cost = (
+                SPSA_HOLDING_COST if "spsa" in args else FIXED_GAMES_HOLDING_COST
+            )
+            game_index = GAMES_OF_NEW_STC / games_left
 
-        run["args"]["itp"] = itp * (1.0 + add_bonus)
+        # The throughput is a percentage that weighs the holding cost, and the work
+        # of a game is in proportion to the TC ratio. Don't boost VSTC tests.
+        throughput = max(min(args["throughput"], 500), 1)
+        index = game_index * throughput * holding_cost / max(tc_ratio, 1.0)
+        args["itp"] = index
 
     # Caps concurrent /api/request_task threadpool usage to
     # TASK_SEMAPHORE_SIZE (5) out of THREADPOOL_TOKENS (200).
@@ -1607,26 +1641,29 @@ After fixing the issues you can unblock the worker at
         worker_arch = worker_info["worker_arch"]
         worker_compiler = worker_info["compiler"]
 
+        # A worker whose last task did not fail may try every run again.
+        with self.worker_runs_lock:
+            last_run_id = self.worker_runs.get(my_name, {}).get("last_run")
+            if last_run_id not in self.worker_failed_runs.get(my_name, ()):
+                self.worker_failed_runs.pop(my_name, None)
+            failed_runs = frozenset(self.worker_failed_runs.get(my_name, ()))
+
         # Now we sort the list of unfinished runs according to priority.
-        last_run_id = self.worker_runs.get(my_name, {}).get("last_run", None)
-
         def priority(run):
-            # We re-add the number of cores that were freed by this worker when the previous
-            # task on this run finished. If we don't do this then this worker is likely to pick
-            # up this run again, especially if it has many cores.
-            adjusted_cores = run["cores"] + (
-                max_threads if str(run["_id"]) == last_run_id else 0
-            )
-
             # lower is better
             return (
-                # Always consider the higher priority runs first
+                # A run this worker failed comes last, or it would hold the worker
+                str(run["_id"]) in failed_runs,
+                # Then the higher priority runs first
                 -run["args"]["priority"],
-                # Make sure all runs at this priority level get _some_ cores
-                adjusted_cores > 0,
-                # Try to match run["args"]["itp"].
-                # The added term max_threads/2 is to mitigate granularity issues with large core workers.
-                (adjusted_cores + max_threads / 2) / run["args"]["itp"],
+                # A good hardware mix for every run: a worker does not play the
+                # same run twice in a row, unless it can play no other of the
+                # same priority
+                str(run["_id"]) == last_run_id,
+                # Then the runs with the highest itp
+                -run["args"]["itp"],
+                # Among equals, the oldest
+                run["start_time"],
             )
 
         # Use a local copy of (the sorted) unfinished runs list so that it does
@@ -1813,6 +1850,9 @@ After fixing the issues you can unblock the worker at
                 self.worker_runs[my_name] = {}
             self.worker_runs[my_name][run_id] = True
             self.worker_runs[my_name]["last_run"] = run_id
+            # A failure of this task brings the run back.
+            if failed := self.worker_failed_runs.pop(my_name, set()) - {run_id}:
+                self.worker_failed_runs[my_name] = failed
 
         return {"run": run, "task_id": task_id}
 
@@ -2015,6 +2055,7 @@ After fixing the issues you can unblock the worker at
             return {"task_alive": False, "info": info}
         # Mark the task as inactive.
         self.set_inactive_task(task_id, run)
+        self.remember_failed_run(str(run["_id"]), task["worker_info"])
         self.handle_crash_or_time(run, task_id)
         print(
             "Failed_task: failure for: {}/tests/view/{}, "

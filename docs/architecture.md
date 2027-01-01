@@ -450,6 +450,144 @@ A single `RunDb` instance is created per process at startup and stored on
 `app.state.rundb`. It owns all other adapters (`rundb.userdb`, `rundb.actiondb`,
 `rundb.workerdb`, `rundb.kvstore`).
 
+## Scheduling of runs
+
+A worker that asks for a task gets one from the first run it can play, in this
+order:
+
+1. The runs the worker has not failed since its last task without a failure.
+2. Among them, the runs with the highest `priority`.
+3. Among them, the runs other than the last one of the worker.
+4. Among them, the run with the highest `itp`.
+5. Among equals, the oldest run.
+
+The `itp` is the Gittins index of the run. The primary instance computes it for
+every unfinished run once a minute.
+
+### Formula of the itp
+
+```
+itp = throughput * holding cost * game index / tc_ratio
+
+game index = G(LLR, s) / G0 * (D / D2)^2     SPRT
+game index = 141000 / games left             others
+```
+
+| Term | Value |
+|------|-------|
+| `throughput` | The percentage set on the run; below 1 it counts as 1, above 500 as 500 |
+| holding cost | What an hour of the wait of the run costs, against an hour of an STC for a gain |
+| `tc_ratio` | The cost of a game relative to STC: LTC is 6. A game shorter than that of an STC counts as 1, so a VSTC does not go before the STC and the LTC of a patch |
+| `D`, `D2` | `(elo1 - elo0) * ln(10) / 800`, and its value for bounds 2 normalized Elo apart |
+| `s` | `games * D^2`, the information the SPRT has |
+| `G(LLR, s)` | The highest worth of the end of the test per unit of `s`, over all the rules for when to give up. Each type of SPRT has its own `G` |
+| `G0` | `G(0, 0)` of an STC for a gain, for an STC and an LTC. That of the type itself, for an SMP-STC and a longer test |
+
+| Run | `tc_ratio` | Holding cost |
+|-----|------------|--------------|
+| SPRT, STC | Up to 2 | 1 |
+| SPRT, SMP-STC | Above 2, up to 5 | 1 |
+| SPRT, LTC | Above 5, up to 7 | 1 |
+| SPRT, longer | Above 7 | 6 |
+| STC or LTC of a simplification | As above | 1/4 |
+| Fixed games | Any | 3.5 |
+| SPSA | Any | 1 |
+
+A simplification is an STC or an LTC whose bounds have their middle below 0.
+
+| End of an SPRT | Worth |
+|----------------|-------|
+| Pass of an LTC or a longer test | 1 |
+| Pass of an STC | What its LTC is worth after the price of the games of the LTC |
+| Pass of an SMP-STC | The same, with the longer test in place of the LTC |
+| Rejection of an STC or an LTC | 0.033 times the chance that a new LTC passes |
+| Rejection of an SMP-STC or a longer test | 0.033 times the chance that a new longer test passes |
+
+An SPRT that ends at its last game is rejected, so its index is never below that
+of a rejection after its games left.
+
+With bounds 2 normalized Elo apart, a new SPRT has these `itp`:
+
+| New SPRT | For a gain | Simplification |
+|----------|------------|----------------|
+| STC | 100 | 119 |
+| LTC | 360 | 177 |
+
+The index is a value on a grid of LLR, work and prices. A finer grid moves these
+figures by up to 10% and leaves their order.
+
+- An STC with a low LLR goes after a new one of its kind, until it is close to
+  the lower bound: the few games it needs then end it.
+- The index of a run of fixed games or SPSA falls with its games left and its TC
+  ratio: a fresh SPSA run of 100000 games at 60+0.6 with 8 threads has an `itp`
+  of 3. A higher `priority` serves it first.
+
+### Theory of the index
+
+Serving the run with the highest index first minimizes the mean holding cost
+with one server and Poisson arrivals: Scully and Harchol-Balter, [The Gittins
+Policy in the M/G/1 Queue](https://arxiv.org/abs/2111.10703), Definition IV.2
+(the index) and Theorem V.1 (the optimality). Fishtest is close to that model,
+because most of the workers can play the same run.
+
+- An SPRT costs the worth of its end until it ends. Whether it passes stays
+  unknown until then, so its holding cost is the mean of the two worths, by the
+  chances of each (Section V-A, Equation V.1).
+- A patch is a job with two stages, an STC and an LTC: Scully, Harchol-Balter
+  and Scheller-Wolf, [Optimal Scheduling and Exact Response Time Analysis for
+  Multistage Jobs](https://arxiv.org/abs/1805.06865), Theorem 4.2, and Corollary
+  4.5 for a second stage that only a pass of the first one starts. The model
+  starts the LTC as soon as the STC passes.
+- The place of the LTC follows from that theorem: a new LTC goes before a new
+  STC, and before an STC near its pass, because less work is left to the end of
+  the patch.
+- The holding costs are a choice, and Theorem V.1 holds for any of them. They
+  serve one goal, the gainer PR mean time: the mean time from the submission of
+  the STC of a patch for a gain to the pass of its LTC.
+- A simplification that passes both tests makes a pull request too, but its time
+  is not in the goal. It passes more often than a patch for a gain, so its game
+  index is higher: 4.8 times for a new STC, and 2 times for a new LTC. The
+  holding cost of 1/4 puts a new LTC for a gain before that of a simplification.
+- The holding costs of the other types, and the 141000 games of the runs with no
+  SPRT, set how these types share the workers with the patches.
+
+### Chances of an SPRT
+
+Each type of SPRT has its own chances for the strength of a new patch, and `G`
+follows from them. They are constants of `gittins.py`, which does not read the
+database.
+
+- The LLR is a Brownian motion, and the strength of the patch sets its drift:
+  Van den Bergh, [The SPRT for a Brownian
+  motion](https://www.cantate.be/Fishtest/sprta.pdf), Theorem 1.1.
+- The strength of a patch is unknown. The chances of each drift are the maximum
+  likelihood ones over all the distributions, on the SPRTs of 2024 to 2026:
+  Kiefer and Wolfowitz, [Consistency of the Maximum Likelihood Estimator in the
+  Presence of Infinitely Many Incidental
+  Parameters](https://doi.org/10.1214/aoms/1177728066).
+- The worth 0.033 of a rejection is the part of the rejected STCs of 2026 that a
+  passing test of the same idea followed.
+
+| SPRT | Passed, of those that reached a bound | Chance of a new one to pass |
+|------|---------------------------------------|-----------------------------|
+| STC, for a gain | 15% | 13% |
+| LTC, for a gain | 15% | 14% |
+| STC, simplification | 50% | 46% |
+| LTC, simplification | 78% | 75% |
+
+The chance of a new one is lower, because it counts the runs that their authors
+stop, most of them at an LLR below 0.
+
+### Rotation and failures
+
+- A run that does not build would hold every worker that asks for a task. The
+  first rule sends each of them to another run after one failure.
+- The third rule rotates the workers, for a good hardware mix of every run: a
+  worker plays the two runs with the highest `itp` in turn. The theorem has no
+  such rule.
+- Most workers play the few runs with the highest `itp`. The other runs of the
+  same `priority` wait, and a run can have no workers for days.
+
 ## Validation
 
 valgebra is the sole validation layer. The `schemas.py` module defines the
