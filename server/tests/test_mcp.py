@@ -33,6 +33,7 @@ from valgebra_jsonschema import (
     ignored_keywords,
     interval,
 )
+from valgebra_jsonschema.sample import Sampler
 from valgebra_planning.codemode import feedback, stubs
 from valgebra_planning.contracts import read_contract, read_task
 from valgebra_planning.critic import ProgramError, critique
@@ -64,6 +65,22 @@ from fishtest.util import get_chi2, residual_to_color
 from fishtest.views import _format_tests_view_string_arg
 
 CONTRACTS = mcp_contracts.CONTRACTS
+
+# Unfinished runs with many equal values, so each part of the order decides.
+_QUEUE = {
+    "type": "array",
+    "minItems": 10,
+    "maxItems": 20,
+    "items": {
+        "type": "object",
+        "properties": {
+            "approved": {"type": "boolean"},
+            "priority": {"type": "integer", "minimum": -1, "maximum": 1},
+            "itp": {"type": "integer", "minimum": 99, "maximum": 101},
+        },
+        "required": ["approved", "priority", "itp"],
+    },
+}
 
 # The set the server holds a search_actions filter to: the argument's slot,
 # compiled inside the input schema that publishes it.
@@ -359,6 +376,10 @@ class TestMcpContracts(unittest.TestCase):
             rundb = mock.Mock(get_run=mock.Mock(return_value=run))
             with self.assertRaisesRegex(mcp_tools.ToolRefusal, why):
                 mcp_tools.get_run_stats(rundb, {"run_id": str(run["_id"])})
+
+    def test_every_order_of_the_active_runs_has_its_sort(self):
+        orders = mcp_contracts.ACTIVE_RUN_ORDERS
+        self.assertEqual(set(orders), set(mcp_tools._ACTIVE_RUN_ORDERS))
 
     def test_the_contributors_are_ordered_as_their_page_orders_them(self):
         from fishtest.http.template_helpers import build_contributors_summary
@@ -2251,8 +2272,8 @@ class TestMcpServer(unittest.IsolatedAsyncioTestCase):
             (
                 "list_active_runs",
                 {"x": 1},
-                "at *: expected no key but page, limit, username, kind, branch and"
-                " text [additionalProperties]",
+                "at *: expected no key but page, limit, order, username, kind,"
+                " branch and text [additionalProperties]",
             ),
             (
                 # Each failure up to three, in the report's order.
@@ -2892,6 +2913,59 @@ class TestMcpServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(past.structured_content["total"], stored)
         nobody = await self._call("list_active_runs", {"username": "testmcpuser"})
         self.assertEqual(nobody.structured_content["total"], 0)
+
+    async def test_list_active_runs_lists_the_queue_as_the_workers_take_it(self):
+        runs = self.rundb.runs
+        username = "TestMcpQueueUser"
+        self.addCleanup(runs.delete_many, {"args.username": username})
+        run = runs.find_one({"_id": ObjectId(self.run_id)})
+        now = datetime(2026, 12, 1, tzinfo=UTC)
+
+        async def listed(**arguments):
+            arguments |= {"username": username, "order": "queue"}
+            result = await self._call("list_active_runs", arguments)
+            self.assertFalse(result.is_error, result.content)
+            return [run["run_id"] for run in result.structured_content["runs"]]
+
+        for queue in Sampler(_QUEUE, random.Random(1)).draw(_QUEUE, 5):  # noqa: S311
+            # A run stored later is older, so the order of the ids is not that of the
+            # queue, and the age decides between two runs that are equal.
+            stored = [
+                {
+                    **run,
+                    "_id": ObjectId(),
+                    "approved": waiting["approved"],
+                    "start_time": now - timedelta(days=day),
+                    "args": {
+                        **run["args"],
+                        "username": username,
+                        "priority": waiting["priority"],
+                        "itp": float(waiting["itp"]),
+                    },
+                }
+                for day, waiting in enumerate(queue)
+            ]
+            runs.delete_many({"args.username": username})
+            runs.insert_many(stored)
+            stored.sort(
+                key=lambda r: (
+                    not r["approved"],
+                    -r["args"]["priority"],
+                    -r["args"]["itp"],
+                    r["start_time"],
+                )
+            )
+            want = [str(r["_id"]) for r in stored]
+            with self.subTest(queue=queue):
+                self.assertEqual(await listed(), want)
+                # The pages follow each other in the order of the queue.
+                pages = [await listed(limit=5, page=page) for page in range(1, 5)]
+                self.assertEqual([i for page in pages for i in page], want)
+
+    async def test_only_an_unfinished_run_has_an_itp(self):
+        for run_id, has in ((self.run_id, True), (self.finished_run_id, False)):
+            result = await self._call("get_run", {"run_id": run_id})
+            self.assertEqual("itp" in result.structured_content, has, run_id)
 
     async def test_the_run_lists_select_a_kind_and_a_branch(self):
         # A kind is read from the arguments a run stores, and a branch is its

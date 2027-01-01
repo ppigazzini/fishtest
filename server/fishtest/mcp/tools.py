@@ -20,7 +20,7 @@ from typing import Any
 
 import regex
 from bson import ObjectId
-from pymongo import DESCENDING
+from pymongo import ASCENDING, DESCENDING
 from pymongo.errors import ExecutionTimeout
 
 from fishtest.api import ACTIONS_QUERY_TIME_MAX_MS
@@ -211,6 +211,9 @@ def run_summary(run: dict[str, Any]) -> dict[str, Any]:
     throughput = _throughput(run)
     if throughput is not None:
         summary["throughput"] = throughput
+    # A finished run stores its last one, by the rule of its time.
+    if not run["finished"] and "itp" in args:
+        summary["itp"] = args["itp"]
     if "arch_filter" in summary:
         arches = admitted_arches(summary["arch_filter"])
         if arches is not None:
@@ -375,9 +378,21 @@ def words_query(text: str, fields: tuple[str, ...]) -> dict[str, Any]:
     return query
 
 
+# Newest first by id, an order no update moves, so a page holds the runs it held
+# a moment before, less those that finished. The queue is the order of
+# `request_task`, for a worker that can play every run.
+_ACTIVE_RUN_ORDERS = {
+    "newest": [("_id", DESCENDING)],
+    "queue": [
+        ("approved", DESCENDING),
+        ("args.priority", DESCENDING),
+        ("args.itp", DESCENDING),
+        ("start_time", ASCENDING),
+    ],
+}
+
+
 def list_active_runs(rundb: Any, arguments: dict[str, Any]) -> dict[str, Any]:
-    # Newest first by id, an order no update moves, so a page holds the runs
-    # it held a moment before, less those that finished.
     query: dict[str, Any] = {"finished": False}
     if "username" in arguments:
         query["args.username"] = arguments["username"]
@@ -391,7 +406,7 @@ def list_active_runs(rundb: Any, arguments: dict[str, Any]) -> dict[str, Any]:
     size = int(arguments.get("limit", ACTIVE_RUNS_PAGE_SIZE))
     runs = (
         rundb.runs.find(query, RUN_PROJECTION)
-        .sort("_id", DESCENDING)
+        .sort(_ACTIVE_RUN_ORDERS[arguments.get("order", "newest")])
         .skip(min((page - 1) * size, SKIP_MAX))
         .limit(size)
     )

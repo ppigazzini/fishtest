@@ -35,6 +35,8 @@ from fishtest.schemas import (
 )
 
 ACTIVE_RUNS_PAGE_SIZE = 50
+# The orders the active runs are listed in.
+ACTIVE_RUN_ORDERS = ("newest", "queue")
 FINISHED_RUNS_PAGE_SIZE = 50
 WORKERS_PAGE_SIZE = 100
 NETWORKS_PAGE_SIZE = 50
@@ -329,6 +331,14 @@ RUN_SUMMARY = {
                 " for a negative value"
             ),
         },
+        "itp": number(
+            "The weight the workers order the runs of one priority by, the highest"
+            " first: computed once a minute from the progress of the run, its type,"
+            " its time control, its throughput, the open runs of its author, the CPU"
+            " time the author's workers gave and the hours it has had no worker, and"
+            " some minutes old when many runs are open; absent for a finished run",
+            minimum=0,
+        ),
         "start_time": STAMP,
         "last_updated": STAMP,
         "approved": {
@@ -898,9 +908,10 @@ TOOLS: list[dict[str, Any]] = [
         "title": "List the active runs",
         "description": (
             f"Return one page of the runs that have not finished, approved or"
-            f" not, the newest first, up to {ACTIVE_RUNS_PAGE_SIZE} to a page,"
-            f" with how many there are: optionally one user's, those of a kind,"
-            f" those of a branch, or those whose info or branch holds some words."
+            f" not, the newest first or in the order workers take them, up to"
+            f" {ACTIVE_RUNS_PAGE_SIZE} to a page, with how many there are:"
+            f" optionally one user's, those of a kind, those of a branch, or those"
+            f" whose info or branch holds some words."
         ),
         "inputSchema": {
             "type": "object",
@@ -914,6 +925,15 @@ TOOLS: list[dict[str, Any]] = [
                     ),
                 },
                 "limit": page_size(ACTIVE_RUNS_PAGE_SIZE, "runs"),
+                "order": {
+                    "enum": list(ACTIVE_RUN_ORDERS),
+                    "description": (
+                        "newest, the last submitted first, when absent; queue, the"
+                        " order workers take the runs: those approved first, then"
+                        " by priority, by itp and by age, where a run can move"
+                        " between two pages as its itp changes"
+                    ),
+                },
                 "username": {
                     "type": "string",
                     "description": (

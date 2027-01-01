@@ -99,7 +99,7 @@ Every tool reads and changes nothing (`readOnlyHint`, `idempotentHint`,
 |------|-----------|---------|
 | `get_run` | `run_id` (24 hex digits) | the run's summary |
 | `list_related_runs` | `run_id` | `run_id`, `runs`: up to 100 rows, newest first, each a `relation` and the related run's summary |
-| `list_active_runs` | optionally `page` (from 1, default 1), `limit` (1 to 50, default 50), `username`, `kind`, `branch`, `text` | `page`, `total`, `runs`: `limit` summaries of unfinished runs a page, newest first |
+| `list_active_runs` | optionally `page` (from 1, default 1), `limit` (1 to 50, default 50), `order` (`newest` or `queue`, default `newest`), `username`, `kind`, `branch`, `text` | `page`, `total`, `runs`: `limit` summaries of unfinished runs a page, in the `order` the call names |
 | `list_finished_runs` | optionally `page` (from 1, default 1), `limit` (1 to 50, default 50), `username`, `text`, `success_only`, `yellow_only`, `ltc_only`, `since`, `until`, `arch`, `option`, `kind`, `branch` | `page`, `total`, `runs`: `limit` summaries a page, newest first |
 | `list_active_workers` | optionally `page` (from 1, default 1), `username`, `arch`, `run_id` | `page`, `total`, `cores`, `workers`: 100 workers a page, the most recently updated first |
 | `list_networks` | optionally `page` (from 1, default 1), `name`, `user`, `master_only`, `run_id` | `page`, `total`, `networks`: 50 nets a page, the most recently uploaded first |
@@ -130,10 +130,10 @@ workers it admits where the run restricts them (`arch_filter`, the regular
 expression searched in a worker's architecture; `arches`, each supported
 architecture the filter admits, searched as the scheduler searches a worker's;
 and `compiler`, the compiler a worker must build with), how workers take it
-(`priority` and `throughput`), its state (`start_time`, `last_updated`,
-`approved`, `finished`, `deleted`, `failed`, `is_green`, `is_yellow`,
-`workers`, `cores`), its `results` with the pentanomial, and its `sprt`
-verdict or `spsa` progress. It holds no task and no worker address. A time is
+(`priority`, `throughput` and, until it finishes, `itp`), its state
+(`start_time`, `last_updated`, `approved`, `finished`, `deleted`, `failed`,
+`is_green`, `is_yellow`, `workers`, `cores`), its `results` with the
+pentanomial, and its `sprt` verdict or `spsa` progress. It holds no task and no worker address. A time is
 in UTC, written as `2026-11-20 20:48:11.323292+00:00`, the microseconds left
 out where they are 0. A field older runs store in an earlier shape, such as a
 count as a string of digits, is published as what it means; a value that
@@ -224,9 +224,18 @@ lower priority gets a worker only where no run above it can use one, or where
 the worker failed those: 0 is normal, and a run below 0 is held back. Among the
 runs of one priority, `throughput` weighs the place of a run in the order, as a
 percentage of a normal run's.
-[Scheduling of runs](architecture.md#scheduling-of-runs) states the order. A run
-started before 2019-12-13 stores games per hour there, and its summary holds no
-`throughput`; nor does a run storing a negative value.
+[Scheduling of runs](architecture.md#scheduling-of-runs) states the order, and
+the `itp` that gives it. A run started before 2019-12-13 stores games per hour in
+`throughput`, and its summary holds none; nor does a run storing a negative
+value.
+
+`list_active_runs` with `order: queue` lists the runs in that order: the approved
+ones first, then by `priority`, by `itp` and by age. So the first page is what
+the workers take first, each run with its `workers` and `cores`, and its `llr`
+where it is an SPRT test. A worker skips the runs it cannot play. It takes the
+last one it played after the others of its `priority`, and those it failed after
+all the others. The `itp` changes once a minute, so a run can move between two
+pages, and MongoDB holds one that is some minutes old when many runs are open.
 
 `list_active_workers` lists the workers the machines page lists: one row for
 each task of an active run a worker is playing. A row holds the worker's

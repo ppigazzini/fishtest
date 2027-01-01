@@ -153,6 +153,12 @@
      "minimum": 0,
      "description": "The weight of the run in the order of the runs of its priority, as a percentage of a normal run's: 100 is normal, and a higher one is served earlier; absent for a run started before 2019-12-13, which stores games per hour, and for a negative value"
     },
+    "itp": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1.7976931348623157e+308,
+     "description": "The weight the workers order the runs of one priority by, the highest first: computed once a minute from the progress of the run, its type, its time control, its throughput, the open runs of its author, the CPU time the author's workers gave and the hours it has had no worker, and some minutes old when many runs are open; absent for a finished run"
+    },
     "start_time": {
      "type": "string",
      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{6})?\\+00:00$",
@@ -523,6 +529,12 @@
           "minimum": 0,
           "description": "The weight of the run in the order of the runs of its priority, as a percentage of a normal run's: 100 is normal, and a higher one is served earlier; absent for a run started before 2019-12-13, which stores games per hour, and for a negative value"
          },
+         "itp": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.7976931348623157e+308,
+          "description": "The weight the workers order the runs of one priority by, the highest first: computed once a minute from the progress of the run, its type, its time control, its throughput, the open runs of its author, the CPU time the author's workers gave and the hours it has had no worker, and some minutes old when many runs are open; absent for a finished run"
+         },
          "start_time": {
           "type": "string",
           "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{6})?\\+00:00$",
@@ -733,7 +745,7 @@
  {
   "name": "list_active_runs",
   "title": "List the active runs",
-  "description": "Return one page of the runs that have not finished, approved or not, the newest first, up to 50 to a page, with how many there are: optionally one user's, those of a kind, those of a branch, or those whose info or branch holds some words.",
+  "description": "Return one page of the runs that have not finished, approved or not, the newest first or in the order workers take them, up to 50 to a page, with how many there are: optionally one user's, those of a kind, those of a branch, or those whose info or branch holds some words.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -747,6 +759,13 @@
      "minimum": 1,
      "maximum": 50,
      "description": "The runs a page holds, from 1 to 50, and 50 when absent; page counts pages of this size"
+    },
+    "order": {
+     "enum": [
+      "newest",
+      "queue"
+     ],
+     "description": "newest, the last submitted first, when absent; queue, the order workers take the runs: those approved first, then by priority, by itp and by age, where a run can move between two pages as its itp changes"
     },
     "username": {
      "type": "string",
@@ -922,6 +941,12 @@
         "type": "integer",
         "minimum": 0,
         "description": "The weight of the run in the order of the runs of its priority, as a percentage of a normal run's: 100 is normal, and a higher one is served earlier; absent for a run started before 2019-12-13, which stores games per hour, and for a negative value"
+       },
+       "itp": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1.7976931348623157e+308,
+        "description": "The weight the workers order the runs of one priority by, the highest first: computed once a minute from the progress of the run, its type, its time control, its throughput, the open runs of its author, the CPU time the author's workers gave and the hours it has had no worker, and some minutes old when many runs are open; absent for a finished run"
        },
        "start_time": {
         "type": "string",
@@ -1378,6 +1403,12 @@
         "type": "integer",
         "minimum": 0,
         "description": "The weight of the run in the order of the runs of its priority, as a percentage of a normal run's: 100 is normal, and a higher one is served earlier; absent for a run started before 2019-12-13, which stores games per hour, and for a negative value"
+       },
+       "itp": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1.7976931348623157e+308,
+        "description": "The weight the workers order the runs of one priority by, the highest first: computed once a minute from the progress of the run, its type, its time control, its throughput, the open runs of its author, the CPU time the author's workers gave and the hours it has had no worker, and some minutes old when many runs are open; absent for a finished run"
        },
        "start_time": {
         "type": "string",
