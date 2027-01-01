@@ -639,6 +639,7 @@ validation fails.
 | `test_http_ui_session_semantics.py` | Session commit and UI CSRF semantics |
 | `test_nn.py` | Neural network upload and listing |
 | `test_rundb.py` | `RunDb` persistence and run lifecycle |
+| `test_gittins.py` | The Gittins index of an SPRT |
 | `test_kvstore.py` | Key-value store behavior |
 | `test_lru_cache.py` | LRU cache storage, eviction, and decorator behavior |
 | `test_github_api.py` | GitHub API helpers |

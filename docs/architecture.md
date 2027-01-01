@@ -111,6 +111,7 @@ stats/
 |-- __init__.py
 |-- LLRcalc.py               -- Log-likelihood ratio computation
 |-- brownian.py              -- Brownian motion model for SPRT
+|-- gittins.py               -- Gittins index of an SPRT, for the scheduler
 |-- sprt.py                  -- Sequential probability ratio test
 `-- stat_util.py             -- ELO calculation, SPRT_elo, get_elo
 ```
