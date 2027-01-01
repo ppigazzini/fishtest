@@ -1,13 +1,17 @@
 """Test shared HTTP helper contracts and defensive utility behavior."""
 
 import os
+import random
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Annotated
 from unittest import mock
 
 import test_support
 from starlette.responses import Response
+from valgebra import Regex, Validator
+from valgebra_jsonschema.sample import Sampler
 
 from fishtest.api import WORKER_API_PATHS
 from fishtest.app import _require_secrets, _require_single_worker_on_primary
@@ -15,7 +19,11 @@ from fishtest.http import cookie_session, jinja
 from fishtest.http import settings as http_settings
 from fishtest.http.errors import _WORKER_API_PATHS
 from fishtest.http.settings import AUTHENTICATION_SECRET, GH_TOKEN, AppSettings
-from fishtest.http.template_helpers import build_tasks_rows, tests_run_setup
+from fishtest.http.template_helpers import (
+    build_run_table_rows,
+    build_tasks_rows,
+    tests_run_setup,
+)
 
 
 class TemplateRequestStaticUrlTests(unittest.TestCase):
@@ -339,6 +347,44 @@ class RuntimeInvariantTests(unittest.TestCase):
 class ErrorHandlerWorkerPathsTests(unittest.TestCase):
     def test_worker_paths_source_of_truth(self):
         self.assertEqual(set(WORKER_API_PATHS), set(_WORKER_API_PATHS))
+
+
+class RunSchedulingLabelTests(unittest.TestCase):
+    RUN = {
+        "type": "object",
+        "properties": {
+            "itp": {"type": "number", "minimum": 0, "maximum": 1_000_000},
+            "factor": {"type": "number", "minimum": 0, "maximum": 1.2},
+            "priority": {"type": "integer", "minimum": -10, "maximum": 10},
+        },
+        "required": ["itp", "factor", "priority"],
+    }
+    LABEL = Validator(
+        Annotated[str, Regex(r"itp: [0-9]+\.[0-9] \(x[01]\.[0-9]{2}\) prio: -?[0-9]+")]
+    )
+
+    def _label(self, **run):
+        repo = "https://github.com/official-stockfish/Stockfish"
+        shas = dict.fromkeys(("resolved_base", "resolved_new"), "0" * 40)
+        args = {"itp": 104.44, "priority": 0, "tests_repo": repo} | shas
+        run["args"] = args | run.get("args", {})
+        row = build_run_table_rows([run], allow_github_api_calls=False)[0]
+        return row["scheduling_label"]
+
+    def test_a_run_without_workers_shows_its_place_in_the_queue(self):
+        run = {"workers": 0, "cores": 0, "author_factor": 0.9}
+        self.assertEqual(self._label(**run), "itp: 104.4 (x0.90) prio: 0")
+        for drawn in Sampler(self.RUN, random.Random(1)).draw(self.RUN, 300):
+            with self.subTest(drawn=drawn):
+                args = {"itp": drawn["itp"], "priority": drawn["priority"]}
+                label = self._label(args=args, author_factor=drawn["factor"])
+                self.LABEL.validate(label)
+                self.assertTrue(label.endswith(f" prio: {drawn['priority']}"))
+
+    def test_a_run_with_workers_shows_its_cores(self):
+        run = {"workers": 2, "cores": 16, "author_factor": 0.9}
+        self.assertEqual(self._label(**run), "cores: 16 (2)")
+        self.assertEqual(self._label(**run, finished=True), "")
 
 
 class TasksPgnLinkVisibilityTests(unittest.TestCase):

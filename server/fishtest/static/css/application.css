@@ -91,6 +91,12 @@ button.notifications:focus-visible {
   }
 }
 
+@media (min-width: 576px) {
+  .run-scheduling {
+    white-space: nowrap;
+  }
+}
+
 @media (min-width: 992px) {
   section {
     max-width: calc(

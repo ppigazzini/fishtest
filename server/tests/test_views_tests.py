@@ -225,6 +225,21 @@ class TestTestsHomepage(UiUserTestCase):
         self.assertIn("spsa-ltc-smp", response.text)
         self.assertIn("Active - 2 (1) tests", response.text)
 
+    def test_a_run_without_workers_shows_its_itp_in_place_of_its_cores(self):
+        self._create_run()
+        self._create_run(approved=False)
+        for path in ("/tests", f"/tests/user/{self.username}"):
+            for live in (False, True):
+                with self.subTest(path=path, live=live):
+                    response = self.client.get(
+                        f"{path}?live=run_tables" if live else path,
+                        headers={"HX-Request": "true"} if live else {},
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    label = "itp: 100.0 (x1.00) prio: 0"
+                    self.assertEqual(response.text.count(label), 2)
+                    self.assertNotIn("cores: 0", response.text)
+
     def test_tests_homepage_machines_filters_render_and_persist(self):
         now = datetime.now(UTC)
         docs = [

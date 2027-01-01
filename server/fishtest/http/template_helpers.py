@@ -1296,11 +1296,14 @@ def build_run_table_rows(
         live_url = f"/tests/live_elo/{run_id}" if is_sprt else ""
         tc_label = args.get("tc", "")
         threads = args.get("threads", 1)
-        cores = run.get("cores", "")
-        workers = run.get("workers", "")
-        cores_label = ""
-        if not is_finished:
-            cores_label = f"cores: {cores} ({workers})"
+        if is_finished:
+            scheduling_label = ""
+        elif run.get("workers"):
+            scheduling_label = f"cores: {run['cores']} ({run['workers']})"
+        else:
+            itp, factor = args.get("itp", 100.0), run.get("author_factor", 1.0)
+            priority = args.get("priority", 0)
+            scheduling_label = f"itp: {itp:.1f} (x{factor:.2f}) prio: {priority}"
         info = args.get("info", "")
         info_html = (
             Markup(html.escape(info).replace("\n", "<br>"))  # noqa: S704
@@ -1329,7 +1332,7 @@ def build_run_table_rows(
                 "live_url": live_url,
                 "tc_label": tc_label,
                 "threads": threads,
-                "cores_label": cores_label,
+                "scheduling_label": scheduling_label,
                 "info_html": info_html,
             },
         )

@@ -40,6 +40,8 @@ from fishtest.util import remaining_hours
 HOURS = Validator(Annotated[int | float, at.Ge(0)])
 MALUS = Validator(Annotated[float, at.Ge(0.0), at.Le(1.0)])
 BONUS = Validator(Annotated[float, at.Ge(1.0), at.Le(1.2)])
+# What the kvstore holds for the authors of the open runs: the product of the two.
+AUTHOR_FACTORS = Validator(dict[str, Annotated[float, at.Ge(0.0), at.Le(1.2)]])
 
 # A thread at the reference speed gives up to 24 CPU hours a day.
 CPU_HOURS = {"type": "number", "minimum": 0, "maximum": 1_000_000}
@@ -720,7 +722,8 @@ class CreateRunDBTest(unittest.TestCase):
         Each run has 800 core hours left and has 8 cores, so the fleet empties the
         queue in 100 hours. `fleet_cores` is the fleet before the update.
         """
-        self.addCleanup(self.rundb.kvstore.pop, "fleet_cores", None)
+        for key in ("fleet_cores", "author_factors"):
+            self.addCleanup(self.rundb.kvstore.pop, key, None)
         base = self.rundb.get_run(self._create_test_run(sprt=self._sprt()))
         runs = {}
         for change in changes:
@@ -1442,7 +1445,7 @@ class CreateRunDBTest(unittest.TestCase):
         runs = [
             {
                 "workers": 0,
-                "args": {"priority": priority, "itp": itp},
+                "args": {"priority": priority, "itp": itp, "username": "aa"},
                 "start_time": start + timedelta(hours=hour),
             }
             for priority, itp, hour in order
@@ -1454,6 +1457,33 @@ class CreateRunDBTest(unittest.TestCase):
         ):
             pending = self.rundb.aggregate_unfinished_runs()[0]["pending"]
         self.assertEqual(pending, runs)
+
+    def test_35_a_run_comes_with_the_factor_of_its_author(self):
+        top_month = self.rundb.userdb.top_month
+        self.addCleanup(top_month.delete_many, {})
+        top_month.insert_many({"username": u, "cpu_hours": 300.0} for u in ("aa", "bb"))
+        # A run that waits for an approval counts for no malus, and its author has the
+        # bonus. An old username can hold any character.
+        waiting = {"args": {"username": "bb"}, "run": {"approved": False}}
+        with mock.patch("fishtest.schemas.legacy_usernames", {"$c.c"}):
+            self._update_itp({}, {}, {"args": {"username": "$c.c"}}, waiting)
+        factors = self.rundb.kvstore["author_factors"]
+        AUTHOR_FACTORS.validate(factors)
+        bonus, malus = cpu_bonus(300), author_malus(2, 3, 3 * 800 / 32)
+        self.assertEqual(factors, {"aa": malus * bonus, "bb": bonus, "$c.c": 1.0})
+
+        # An author whose first run came after the last update has no factor yet.
+        for name, factor in {**factors, "new": 1.0}.items():
+            run = {"workers": 0, "start_time": None}
+            run["args"] = {"priority": 0, "itp": 100.0, "username": name}
+            with (
+                self.subTest(name=name),
+                mock.patch.object(
+                    self.rundb, "get_unfinished_runs", return_value=[run]
+                ),
+            ):
+                pending = self.rundb.aggregate_unfinished_runs()[0]["pending"]
+                self.assertEqual(pending[0]["author_factor"], factor)
 
 
 class UpdateBooksTest(unittest.TestCase):

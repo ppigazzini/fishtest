@@ -33,8 +33,8 @@ server/
 |   |-- actiondb.py          -- ActionDb: audit log
 |   |-- workerdb.py          -- WorkerDb: worker blocking
 |   |-- kvstore.py           -- KeyValueStore: key-value metadata (books, legacy usernames,
-|   |                          worker runs, cores of the fleet, GitHub API cache,
-|   |                          official master SHA)
+|   |                          worker runs, cores of the fleet, factors of the authors,
+|   |                          GitHub API cache, official master SHA)
 |   |-- scheduler.py         -- Periodic task scheduler (primary instance only)
 |   |-- schemas.py           -- valgebra validation schemas
 |   |-- run_cache.py         -- In-memory run cache with dirty-page flush

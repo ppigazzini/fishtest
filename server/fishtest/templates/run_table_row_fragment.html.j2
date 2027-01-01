@@ -86,8 +86,8 @@
     @ {{ row.tc_label }} th {{ row.threads }}
     </span>
     {% if not row.is_finished %}
-      <div>
-        {{ row.cores_label }}
+      <div class="run-scheduling">
+        {{ row.scheduling_label }}
       </div>
     {% endif %}
   </td>

@@ -394,10 +394,15 @@ class RunDb:
         runs_of = Counter(run["args"]["username"] for run in queue)
         authors = {run["args"]["username"] for run in unfinished_runs}
         cpu_hours = self.userdb.get_cpu_hours(authors)
+        factors = {
+            author: author_malus(runs_of[author], len(queue), hours_to_empty)
+            * cpu_bonus(cpu_hours.get(author, 0))
+            for author in authors
+        }
+        # The pages show the factors, and another instance serves them.
+        self.kvstore["author_factors"] = factors
         for run in unfinished_runs:
-            author = run["args"]["username"]
-            malus = author_malus(runs_of[author], len(queue), hours_to_empty)
-            self.calc_itp(run, malus * cpu_bonus(cpu_hours.get(author, 0)))
+            self.calc_itp(run, factors[run["args"]["username"]])
             self.buffer(run)
 
     def update_fleet_cores(self, cores):
@@ -1086,8 +1091,10 @@ class RunDb:
 
     def aggregate_unfinished_runs(self, username=None):
         unfinished_runs = self.get_unfinished_runs(username=username)
+        factors = self.kvstore.get("author_factors", {})
         runs = {"pending": [], "active": []}
         for run in unfinished_runs:
+            run["author_factor"] = factors.get(run["args"]["username"], 1.0)
             state = "active" if run["workers"] > 0 else "pending"
             runs[state].append(run)
         # The order in which workers take the runs

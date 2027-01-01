@@ -755,6 +755,17 @@ approval. Both are in the order in which workers take the runs: the highest
 `priority` first, then the highest `itp`, then the oldest. See [Scheduling of
 runs](architecture.md#scheduling-of-runs).
 
+A run without workers shows what gives it its place, where an active run shows
+its cores and its workers: `itp: 104.4 (x0.90) prio: 0`.
+
+- `itp` is the last one saved in MongoDB, as for the order of the table. The
+  update runs once a minute and the server saves one run a second, so with 100
+  unfinished runs it can be some minutes old. A new run shows 100 until its
+  first one is saved.
+- The number in parentheses is the malus of the author times their CPU bonus: a
+  malus alone is below 1, a bonus alone above it. The `itp` shown includes it.
+- `prio` is the `priority` of the run.
+
 The ids, the cookies and the status of the queued runs use the name `paused`.
 
 ## Active runs type filter
