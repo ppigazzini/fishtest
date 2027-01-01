@@ -8,25 +8,55 @@ import sys
 import unittest
 from datetime import UTC, datetime, timedelta
 from itertools import product
+from typing import Annotated
 from unittest import mock
 
+import annotated_types as at
 import test_support
 from bson.objectid import ObjectId
 from pymongo import DESCENDING
 from pymongo.errors import ExecutionTimeout
+from valgebra import Validator
+from valgebra_jsonschema.sample import Sampler
 
 import fishtest.github_api as gh
 from fishtest.api import WORKER_VERSION
 from fishtest.run_cache import Prio
+from fishtest.rundb import author_malus
 from fishtest.schemas import (
     FLOAT_MAX,
     REPORT_LIMIT,
     books_schema,
     run_args_schema,
     runs_schema,
+    ufloat,
 )
 from fishtest.spsa_handler import _pack_flips, _unpack_flips
 from fishtest.stats import stat_util
+from fishtest.util import remaining_hours
+
+# The hours that a run or a queue has left: a number, which a TC can take past the
+# float range. The malus is what multiplies an index.
+HOURS = Validator(Annotated[int | float, at.Ge(0)])
+MALUS = Validator(Annotated[float, at.Ge(0.0), at.Le(1.0)])
+
+# The runs of an author, those of the others, and the hours to empty the queue.
+_COUNT = {"type": "integer", "minimum": 0, "maximum": 10_000}
+_MALUS_FIELDS = {
+    "runs": _COUNT,
+    "others": _COUNT,
+    "hours": {
+        "anyOf": [
+            {"type": "number", "minimum": 0, "maximum": 10_000},
+            {"enum": [0.0, FLOAT_MAX]},
+        ]
+    },
+}
+MALUS_CALL = {
+    "type": "object",
+    "properties": _MALUS_FIELDS,
+    "required": list(_MALUS_FIELDS),
+}
 
 
 class CreateRunDBTest(unittest.TestCase):
@@ -482,7 +512,7 @@ class CreateRunDBTest(unittest.TestCase):
         )
         return {**sprt, "llr": llr}
 
-    def _itp(self, *, games=0, workers=1, idle_hours=0, **args):
+    def _itp(self, *, games=0, workers=1, idle_hours=0, malus=1.0, **args):
         """Return the itp of a fresh STC SPRT that `args` changes."""
         run = {
             "args": {
@@ -498,7 +528,7 @@ class CreateRunDBTest(unittest.TestCase):
             "workers": workers,
             "last_updated": datetime.now(UTC) - timedelta(hours=idle_hours),
         }
-        self.rundb.calc_itp(run)
+        self.rundb.calc_itp(run, malus)
         return run["args"]["itp"]
 
     def test_22_the_itp_is_the_index_over_the_cost_of_a_game(self):
@@ -595,9 +625,11 @@ class CreateRunDBTest(unittest.TestCase):
             }
             case = {**run, "args": args, "results": {**run["results"], "wins": games}}
             run_args_schema.validate(args)
-            self.rundb.calc_itp(case)
-            run_args_schema.validate(args)
-            self.assertIs(type(args["itp"]), float)
+            HOURS.validate(remaining_hours(case))
+            for malus in (0.0, 1.0):
+                self.rundb.calc_itp(case, malus)
+                run_args_schema.validate(args)
+                self.assertIs(type(args["itp"]), float)
 
     def test_26_a_run_without_workers_gains_itp_until_it_is_served(self):
         low = {"sprt": self._sprt(llr=-1.0), "games": 100_000}
@@ -613,18 +645,25 @@ class CreateRunDBTest(unittest.TestCase):
         self.assertLess(self._itp(workers=0, idle_hours=24, **low), fresh)
         self.assertGreater(self._itp(workers=0, idle_hours=7 * 24, **low), fresh)
 
+    def test_27_the_malus_multiplies_the_index_and_not_the_bonus(self):
+        for args in ({}, {"tc": "60+0.6"}, {"sprt": None}, {"spsa": {}}):
+            with self.subTest(args=args):
+                itp = self._itp(malus=0.25, **args)
+                self.assertAlmostEqual(itp, 0.25 * self._itp(**args))
+        itp = self._itp(malus=0.25, workers=0, idle_hours=100)
+        self.assertAlmostEqual(itp, 100.0 / 4 + 50.0, places=3)
+
     def test_36_the_time_a_run_was_finished_is_not_idle(self):
         run_id = self._create_test_run()
         run = self.rundb.get_run(run_id)
         run["tasks"] = []
         run["approved"], run["approver"] = True, "SomeApprover"
         run["last_updated"] = datetime.now(UTC) - timedelta(days=20)
-        self.rundb.calc_itp({**run, "args": (args := {**run["args"]}), "workers": 1})
 
         def idle_bonus():
-            self.rundb.calc_itp(run)
+            self.rundb.calc_itp(run, 0.0)
             runs_schema.validate(run)
-            return run["args"]["itp"] - args["itp"]
+            return run["args"]["itp"]
 
         waiting = 20 * 24 * 0.5
         self.assertAlmostEqual(idle_bonus(), waiting, delta=0.1)
@@ -640,6 +679,104 @@ class CreateRunDBTest(unittest.TestCase):
         run = self.rundb.runs.find_one({"_id": run["_id"]})
         self.assertAlmostEqual(idle_bonus(), 0.0, delta=0.1)
 
+    def test_28_the_malus_grows_with_the_runs_and_the_hours_to_empty(self):
+        # The table of docs/architecture.md, for a queue of 100 runs.
+        for runs, row in (
+            (0, (1.00, 1.00, 1.00, 1.00)),
+            (1, (1.00, 1.00, 1.00, 1.00)),
+            (2, (1.00, 0.99, 0.98, 0.95)),
+            (10, (0.99, 0.91, 0.83, 0.62)),
+            (40, (0.95, 0.61, 0.37, 0.08)),
+        ):
+            for hours, malus in zip((10, 100, 200, 500), row, strict=True):
+                with self.subTest(runs=runs, hours=hours):
+                    self.assertAlmostEqual(author_malus(runs, 100, hours), malus, 2)
+        # An empty queue, and one that takes no time, have no malus.
+        self.assertEqual(author_malus(0, 0, 0.0), 1.0)
+        self.assertEqual(author_malus(40, 100, 0.0), 1.0)
+        # Every queue has a malus from 0 to 1. One more run of the author, or a longer
+        # queue, does not raise it.
+        calls = Sampler(MALUS_CALL, random.Random(1)).draw(MALUS_CALL, 1000)
+        self.assertGreater(len(calls), 900)
+        for call in calls:
+            with self.subTest(call=call):
+                runs, hours = int(call["runs"]), float(call["hours"])
+                queue_length = runs + int(call["others"])
+                malus = author_malus(runs, queue_length, hours)
+                more = author_malus(runs + 1, queue_length + 1, hours)
+                longer = author_malus(runs, queue_length, 2 * hours)
+                for value in (malus, more, longer):
+                    MALUS.validate(value)
+                self.assertLessEqual(more, malus)
+                self.assertLessEqual(longer, malus)
+
+    def _update_itp(self, *changes, fleet_cores=0.0):
+        """Return the itp of runs open together, equal but for the changes of each.
+
+        Each run has 800 core hours left and has 8 cores, so the fleet empties the
+        queue in 100 hours. `fleet_cores` is the fleet before the update.
+        """
+        self.addCleanup(self.rundb.kvstore.pop, "fleet_cores", None)
+        base = self.rundb.get_run(self._create_test_run(sprt=self._sprt()))
+        runs = {}
+        for change in changes:
+            run = copy.deepcopy(base) | {"_id": ObjectId(), "approved": True}
+            run |= {"workers": 1, "cores": 8, "hours": 800}
+            run |= change.get("run", {})
+            run["args"] |= {"username": "aa", "priority": 0} | change.get("args", {})
+            runs[str(run["_id"])] = run
+        with (
+            mock.patch.object(self.rundb, "unfinished_runs", set(runs)),
+            mock.patch.object(self.rundb, "fleet_cores", fleet_cores),
+            mock.patch.object(self.rundb, "get_run", runs.get),
+            mock.patch.object(self.rundb, "buffer") as buffer,
+            mock.patch("fishtest.rundb.remaining_hours", lambda run: run["hours"]),
+        ):
+            self.rundb.update_itp()
+            ufloat.validate(self.rundb.fleet_cores)
+        self.assertEqual(buffer.call_count, len(runs))
+        for run in runs.values():
+            run_args_schema.validate(run["args"])
+        return [run["args"]["itp"] for run in runs.values()]
+
+    def test_29_the_malus_is_for_the_runs_in_the_queue(self):
+        alone = self._update_itp({})[0]
+        other = {"args": {"username": "bb"}}
+        itps = self._update_itp(*[{}] * 10, *[other] * 30)
+        for itp in itps[:10]:
+            self.assertAlmostEqual(itp, alone * (1 - 9 / 40))
+        for itp in itps[10:]:
+            self.assertAlmostEqual(itp, alone * (1 - 29 / 40))
+        # The cores of the fleet and the hours left set the hours to empty the queue.
+        for run, hours_to_empty in (
+            ({"cores": 80}, 10),
+            ({"hours": 1600}, 200),
+            ({"cores": 80, "hours": 8000}, 100),
+            ({"hours": 0}, 0),
+        ):
+            with self.subTest(run=run):
+                mine, theirs = {"run": run}, other | {"run": run}
+                itps = self._update_itp(mine, mine, mine, theirs)
+                malus = author_malus(3, 4, hours_to_empty)
+                self.assertAlmostEqual(itps[0], alone * malus)
+                self.assertAlmostEqual(itps[3], alone)
+        # The runs of an author are equal, whatever the cores that play each.
+        itps = self._update_itp({"run": {"cores": 15}}, {"run": {"cores": 1}}, other)
+        self.assertAlmostEqual(itps[0], alone * (1 - 1 / 3))
+        self.assertAlmostEqual(itps[1], itps[0])
+        # With no workers the malus is a number, and the idle bonus is added to it.
+        itps = self._update_itp(*[{"run": {"workers": 0, "cores": 0}}] * 2)
+        self.assertAlmostEqual(itps[0], alone * author_malus(2, 2, 1600), places=3)
+
+        # A run that takes no worker from the others is not in the queue.
+        for apart in ({"run": {"approved": False}}, {"args": {"priority": -1}}):
+            with self.subTest(apart=apart):
+                itps = self._update_itp({}, other, *[apart] * 7)
+                self.assertEqual(itps, [alone] * 9)
+                # Its hours are not counted, and its 8 cores are in the fleet.
+                itps = self._update_itp({}, {}, other, apart)
+                self.assertAlmostEqual(itps[0], alone * author_malus(2, 3, 75))
+
     def test_30_finish(self):
         run_id = self._create_test_run()
         print("run_id: {}".format(run_id))
@@ -647,6 +784,25 @@ class CreateRunDBTest(unittest.TestCase):
         run["finished"] = True
         self.rundb.buffer(run, priority=Prio.SAVE_NOW)
         self.assertTrue(self.rundb.get_run(run_id)["finished"])
+
+    def test_31_a_stop_of_the_server_does_not_raise_the_malus(self):
+        alone = self._update_itp({})[0]
+        other = {"args": {"username": "bb"}}
+        self._update_itp({}, {}, other)
+        # A server that starts reads the 24 cores of the fleet.
+        fleet_cores = test_support.get_rundb().fleet_cores
+        self.assertEqual(fleet_cores, 24.0)
+        # No worker is back: the fleet loses 1 part in 60 at each update.
+        away = {"run": {"workers": 0, "cores": 0}}
+        itps = self._update_itp(away, away, other | away, fleet_cores=fleet_cores)
+        malus = author_malus(2, 3, 100 * 60 / 59)
+        self.assertAlmostEqual(itps[0], alone * malus, places=3)
+        # A fleet that grows counts at once, also where there was none.
+        grown = {"run": {"cores": 80}}
+        for before in (fleet_cores, 0.0):
+            with self.subTest(before=before):
+                itps = self._update_itp(grown, grown, other | grown, fleet_cores=before)
+                self.assertAlmostEqual(itps[0], alone * author_malus(2, 3, 10))
 
     def test_40_list_LTC(self):
         self._create_test_run(finished=True)

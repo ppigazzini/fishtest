@@ -33,7 +33,8 @@ server/
 |   |-- actiondb.py          -- ActionDb: audit log
 |   |-- workerdb.py          -- WorkerDb: worker blocking
 |   |-- kvstore.py           -- KeyValueStore: key-value metadata (books, legacy usernames,
-|   |                          worker runs, GitHub API cache, official master SHA)
+|   |                          worker runs, cores of the fleet, GitHub API cache,
+|   |                          official master SHA)
 |   |-- scheduler.py         -- Periodic task scheduler (primary instance only)
 |   |-- schemas.py           -- valgebra validation schemas
 |   |-- run_cache.py         -- In-memory run cache with dirty-page flush
@@ -461,13 +462,16 @@ order:
 4. Among them, the run with the highest `itp`.
 5. Among equals, the oldest run.
 
-The `itp` is the Gittins index of the run, plus a bonus for its idle hours. The
-primary instance computes it for every unfinished run once a minute.
+The `itp` is the Gittins index of the run times a malus for the open runs of its
+author, plus a bonus for the idle hours of the run. The primary instance
+computes it for every unfinished run once a minute.
 
 ### Formula of the itp
 
 ```
-itp = index + 0.5 * idle hours
+itp = malus * index + 0.5 * idle hours
+
+malus = (1 - (n - 1) / N) ^ (T / 100)
 
 index = throughput * holding cost * game index / tc_ratio
 
@@ -477,6 +481,9 @@ game index = 141000 / games left             others
 
 | Term | Value |
 |------|-------|
+| `N` | The runs in the queue: unfinished, approved, and with a `priority` of 0 or more |
+| `n` | Those of the author; 0 counts as 1 |
+| `T` | The hours to empty the queue: the core hours that the `N` runs have left, over the cores of the fleet |
 | idle hours | The hours since the last games of the run (`last_updated`), or since its return to the queue (`reopened`) if that is later; 0 while it has workers |
 | `throughput` | The percentage set on the run; below 1 it counts as 1, above 500 as 500 |
 | holding cost | What an hour of the wait of the run costs, against an hour of an STC for a gain |
@@ -509,7 +516,8 @@ A simplification is an STC or an LTC whose bounds have their middle below 0.
 An SPRT that ends at its last game is rejected, so its index is never below that
 of a rejection after its games left.
 
-With bounds 2 normalized Elo apart, a new SPRT has these `itp`:
+With bounds 2 normalized Elo apart, and a malus of 1, a new SPRT has these
+`itp`:
 
 | New SPRT | For a gain | Simplification |
 |----------|------------|----------------|
@@ -580,6 +588,47 @@ database.
 
 The chance of a new one is lower, because it counts the runs that their authors
 stop, most of them at an LLR below 0.
+
+### Malus of an author
+
+The malus is for an author who submits many runs to see which one passes. It
+grows with their share of the queue, and with the hours that the fleet needs to
+empty the queue. In a queue of 100 runs it is:
+
+| Runs of the author | 10 hours | 100 hours | 200 hours | 500 hours |
+|--------------------|----------|-----------|-----------|-----------|
+| 1 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2 | 1.00 | 0.99 | 0.98 | 0.95 |
+| 10 | 0.99 | 0.91 | 0.83 | 0.62 |
+| 40 | 0.95 | 0.61 | 0.37 | 0.08 |
+
+- It counts the runs, not their cores: a run does not lose its place because
+  many workers play it.
+- It falls as the runs of the author end, are stopped, or get a negative
+  `priority`. In a queue that grows without end `T` grows too, and the runs of
+  an author with many of them wait until some leave the queue.
+- It is the chance to pass the comparisons of a router that drops a packet when
+  one of some packets drawn from its queue has the same sender, and draws more
+  of them as the congestion rises: Pan, Prabhakar and Psounis, [CHOKe, a
+  stateless active queue management scheme for approximating fair bandwidth
+  allocation](https://web.stanford.edu/~balaji/papers/00chokea.pdf), Section
+  II-A. Here `T / 100` is the number of draws, and the chance multiplies the
+  index: no run is dropped.
+- CHOKe measures the congestion by the length of the queue. `T` is the delay,
+  the queue over the rate that serves it, as in PIE: [RFC
+  8033](https://www.rfc-editor.org/rfc/rfc8033.html), Section 4.3.
+- A fleet that grows counts at once. One that shrinks counts as an average over
+  about an hour, as PIE averages the rate (Section 5.2). The kvstore keeps the
+  average, so the malus does not jump when the server restarts and the workers
+  come back one by one.
+- At 100 hours the malus is the slope of a cost of the queue: 1 for each run,
+  and 1 for each two runs of different authors. A rate of service times such a
+  slope is the generalized Klimov index of Meyn, [Stability and Asymptotic
+  Optimality of Generalized MaxWeight
+  Policies](https://faculty.eng.ufl.edu/meyn/wp-content/uploads/sites/671/archive/spm_files/MaxWeight06/SBLogRegretSubmission07.pdf),
+  Equation 21. The Gittins index is the rate here.
+- No theorem says that the malus is the best one, and the 100 hours are a
+  choice.
 
 ### Rotation, failures and idle runs
 

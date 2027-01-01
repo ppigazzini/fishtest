@@ -473,6 +473,8 @@ def remaining_hours(run):
         played_games = sum(run["results"][key] for key in ("wins", "losses", "draws"))
         expected_games = run["args"]["num_games"]
         remaining_games = max(0, expected_games - played_games)
+    if remaining_games == 0:
+        return 0
     game_secs = estimate_game_duration(run["args"]["tc"])
     return game_secs * remaining_games * int(run["args"].get("threads", 1)) / (60 * 60)
 

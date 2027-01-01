@@ -7,6 +7,7 @@ import re
 import textwrap
 import threading
 import time
+from collections import Counter
 from datetime import UTC, datetime
 
 import regex
@@ -122,6 +123,25 @@ GAMES_OF_NEW_STC = 141_000
 # The itp that a run without workers gains for each hour since its last games.
 IDLE_BONUS = 0.5
 
+# The hours to empty the queue at which the malus is 1 less the share of the author.
+MALUS_HOURS = 100
+# The updates of the itp, one a minute, that the average of a shrinking fleet covers.
+FLEET_CORES_UPDATES = 60
+
+
+def author_malus(runs, queue_length, hours_to_empty):
+    """Return the factor on the index of the runs of an author.
+
+    The author has `runs` of the `queue_length` runs in the queue, and the first one
+    does not count. The malus is the chance to pass the comparisons of CHOKe, a router
+    that drops a packet when one of some packets drawn from its queue has the same
+    sender, and draws more of them as the congestion rises: R. Pan, B. Prabhakar,
+    K. Psounis, INFOCOM 2000, Section II-A. Here the draws are the hours to empty the
+    queue over MALUS_HOURS.
+    """
+    share = max(runs - 1, 0) / max(queue_length, 1)
+    return (1 - share) ** (hours_to_empty / MALUS_HOURS)
+
 
 ACTIVE_RUNS_FEED_TTL_S = 5
 
@@ -152,6 +172,8 @@ class RunDb:
 
         self.books = self.kvstore.get("books", {})
         self.worker_runs = self.kvstore.get("worker_runs", {})
+        # The cores of the fleet for the malus, kept by update_fleet_cores.
+        self.fleet_cores = self.kvstore.get("fleet_cores", 0.0)
 
         self.task_duration = 1800  # 30 minutes
         self.ltc_lower_bound = 40  # Beware: this is used as a filter in an index!
@@ -341,9 +363,33 @@ class RunDb:
         with self.unfinished_runs_lock:
             unfinished_runs = [self.get_run(run_id) for run_id in self.unfinished_runs]
 
+        # The workers of a run that is not in the queue can play the queue too.
+        self.update_fleet_cores(sum(run["cores"] for run in unfinished_runs))
+
+        # A run that is not approved, or has a negative priority, takes no worker from
+        # the other runs, so it is not in the queue.
+        queue = [
+            run
+            for run in unfinished_runs
+            if run["approved"] and run["args"]["priority"] >= 0
+        ]
+        hours_to_empty = sum(map(remaining_hours, queue)) / max(self.fleet_cores, 1)
+        authors = Counter(run["args"]["username"] for run in queue)
         for run in unfinished_runs:
-            self.calc_itp(run)
+            runs = authors[run["args"]["username"]]
+            self.calc_itp(run, author_malus(runs, len(queue), hours_to_empty))
             self.buffer(run)
+
+    def update_fleet_cores(self, cores):
+        """Follow the cores that play now: a rise at once, a fall by an average.
+
+        After a stop of some minutes the server drops the tasks as dead, and the
+        workers come back one by one. The average, kept over the stop, holds the
+        malus meanwhile.
+        """
+        average = self.fleet_cores + (cores - self.fleet_cores) / FLEET_CORES_UPDATES
+        self.fleet_cores = max(average, float(cores))
+        self.kvstore["fleet_cores"] = self.fleet_cores
 
     def clean_wtt_map(self):
         with self.wtt_lock:
@@ -1506,11 +1552,12 @@ class RunDb:
 
         return [merged_rows[skip : skip + limit], total_count]
 
-    def calc_itp(self, run):
-        """Set the itp of the run: its Gittins index and an idle bonus.
+    def calc_itp(self, run, malus):
+        """Set the itp of the run: its Gittins index, a malus and an idle bonus.
 
         A worker plays the run with the highest itp. The index of a new STC for a
-        gain, with bounds 2 normalized Elo apart, is its throughput.
+        gain, with bounds 2 normalized Elo apart, is its throughput. `malus` is that
+        of the author, from `author_malus`, and multiplies the index alone.
         """
         args = run["args"]
         tc_ratio = get_tc_ratio(args["tc"], args["threads"])
@@ -1536,7 +1583,8 @@ class RunDb:
         # The throughput is a percentage that weighs the holding cost, and the work
         # of a game is in proportion to the TC ratio. Don't boost VSTC tests.
         throughput = max(min(args["throughput"], 500), 1)
-        itp = game_index * throughput * holding_cost / max(tc_ratio, 1.0)
+        index = game_index * throughput * holding_cost / max(tc_ratio, 1.0)
+        itp = malus * index
 
         # The bonus ends the wait of a run with a low index. It is gone once a worker
         # plays the run, so an old run does not stay in front. A finished run does not
