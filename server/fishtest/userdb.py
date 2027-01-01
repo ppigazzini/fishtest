@@ -164,6 +164,19 @@ class UserDb:
         self.api_tokens = self.db["api_tokens"]
         self.top_month = self.db["top_month"]
 
+    def get_cpu_hours(self, usernames):
+        """Return the CPU hours of each user on the monthly contributors page.
+
+        They are the hours given to the unfinished runs and to the runs started in the
+        last 30 days. `delta_update_users.py` writes them, and a user with no row in
+        the collection is not in the result.
+        """
+        users = self.top_month.find(
+            {"username": {"$in": list(usernames)}},
+            {"_id": 0, "username": 1, "cpu_hours": 1},
+        )
+        return {user["username"]: user["cpu_hours"] for user in users}
+
     def clear_cache(self):
         self.get_pending.cache_clear()
         self.find_by_username.cache_clear()

@@ -128,6 +128,11 @@ MALUS_HOURS = 100
 # The updates of the itp, one a minute, that the average of a shrinking fleet covers.
 FLEET_CORES_UPDATES = 60
 
+# The bonus grows by CPU_BONUS each time that the CPU hours of an author over
+# CPU_BONUS_HOURS, plus 1, double.
+CPU_BONUS = 0.01
+CPU_BONUS_HOURS = 100
+
 
 def author_malus(runs, queue_length, hours_to_empty):
     """Return the factor on the index of the runs of an author.
@@ -141,6 +146,18 @@ def author_malus(runs, queue_length, hours_to_empty):
     """
     share = max(runs - 1, 0) / max(queue_length, 1)
     return (1 - share) ** (hours_to_empty / MALUS_HOURS)
+
+
+def cpu_bonus(cpu_hours):
+    """Return the factor on the index of the runs of an author whose workers give CPU time.
+
+    The factor weighs the cost of an hour of the wait of these runs, and the Gittins
+    index is linear in that cost: Z. Scully, M. Harchol-Balter, arXiv 2111.10703,
+    Definition IV.2. The logarithm is the history term of the Network of Favors, a grid
+    of labs that share CPU time: N. Andrade, F. Brasileiro, W. Cirne, M. Mowbray,
+    HPDC 2004, Equation 3.
+    """
+    return 1 + CPU_BONUS * math.log2(1 + cpu_hours / CPU_BONUS_HOURS)
 
 
 ACTIVE_RUNS_FEED_TTL_S = 5
@@ -374,10 +391,13 @@ class RunDb:
             if run["approved"] and run["args"]["priority"] >= 0
         ]
         hours_to_empty = sum(map(remaining_hours, queue)) / max(self.fleet_cores, 1)
-        authors = Counter(run["args"]["username"] for run in queue)
+        runs_of = Counter(run["args"]["username"] for run in queue)
+        authors = {run["args"]["username"] for run in unfinished_runs}
+        cpu_hours = self.userdb.get_cpu_hours(authors)
         for run in unfinished_runs:
-            runs = authors[run["args"]["username"]]
-            self.calc_itp(run, author_malus(runs, len(queue), hours_to_empty))
+            author = run["args"]["username"]
+            malus = author_malus(runs_of[author], len(queue), hours_to_empty)
+            self.calc_itp(run, malus * cpu_bonus(cpu_hours.get(author, 0)))
             self.buffer(run)
 
     def update_fleet_cores(self, cores):
@@ -1552,12 +1572,13 @@ class RunDb:
 
         return [merged_rows[skip : skip + limit], total_count]
 
-    def calc_itp(self, run, malus):
-        """Set the itp of the run: its Gittins index, a malus and an idle bonus.
+    def calc_itp(self, run, author_factor):
+        """Set the itp of the run: its Gittins index, a factor and an idle bonus.
 
         A worker plays the run with the highest itp. The index of a new STC for a
-        gain, with bounds 2 normalized Elo apart, is its throughput. `malus` is that
-        of the author, from `author_malus`, and multiplies the index alone.
+        gain, with bounds 2 normalized Elo apart, is its throughput. `author_factor`
+        is the malus of the author times their CPU bonus, and multiplies the index
+        alone.
         """
         args = run["args"]
         tc_ratio = get_tc_ratio(args["tc"], args["threads"])
@@ -1584,7 +1605,7 @@ class RunDb:
         # of a game is in proportion to the TC ratio. Don't boost VSTC tests.
         throughput = max(min(args["throughput"], 500), 1)
         index = game_index * throughput * holding_cost / max(tc_ratio, 1.0)
-        itp = malus * index
+        itp = author_factor * index
 
         # The bonus ends the wait of a run with a low index. It is gone once a worker
         # plays the run, so an old run does not stay in front. A finished run does not

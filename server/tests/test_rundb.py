@@ -22,7 +22,7 @@ from valgebra_jsonschema.sample import Sampler
 import fishtest.github_api as gh
 from fishtest.api import WORKER_VERSION
 from fishtest.run_cache import Prio
-from fishtest.rundb import author_malus
+from fishtest.rundb import author_malus, cpu_bonus
 from fishtest.schemas import (
     FLOAT_MAX,
     REPORT_LIMIT,
@@ -39,6 +39,10 @@ from fishtest.util import remaining_hours
 # float range. The malus is what multiplies an index.
 HOURS = Validator(Annotated[int | float, at.Ge(0)])
 MALUS = Validator(Annotated[float, at.Ge(0.0), at.Le(1.0)])
+BONUS = Validator(Annotated[float, at.Ge(1.0), at.Le(1.2)])
+
+# A thread at the reference speed gives up to 24 CPU hours a day.
+CPU_HOURS = {"type": "number", "minimum": 0, "maximum": 1_000_000}
 
 # The runs of an author, those of the others, and the hours to empty the queue.
 _COUNT = {"type": "integer", "minimum": 0, "maximum": 10_000}
@@ -1380,6 +1384,56 @@ class CreateRunDBTest(unittest.TestCase):
             self.assertTrue(isinstance(b, bytes))
             c = _unpack_flips(b, length=L)
             self.assertEqual(a, c)
+
+    def test_32_the_bonus_grows_with_the_cpu_hours(self):
+        # The table of docs/architecture.md.
+        for hours, bonus in (
+            (0, 1.00),
+            (100, 1.01),
+            (500, 1.03),
+            (2000, 1.04),
+            (10_000, 1.07),
+            (100_000, 1.10),
+        ):
+            with self.subTest(hours=hours):
+                self.assertAlmostEqual(cpu_bonus(hours), bonus, 2)
+        # What the bonus makes up for, in a queue of 200 hours and in one of 50.
+        self.assertGreaterEqual(cpu_bonus(100_000) * author_malus(5, 100, 200), 1)
+        self.assertLess(cpu_bonus(100_000) * author_malus(6, 100, 200), 1)
+        self.assertGreaterEqual(cpu_bonus(2750) * author_malus(10, 100, 50), 1)
+        # More hours raise the bonus, and twice the hours less than double it. In a
+        # long queue none makes up for the malus of 10 runs.
+        for hours in Sampler(CPU_HOURS, random.Random(1)).draw(CPU_HOURS, 1000):
+            with self.subTest(hours=hours):
+                bonus, more, double = map(cpu_bonus, (hours, hours + 1, 2 * hours))
+                for value in (bonus, more, double):
+                    BONUS.validate(value)
+                self.assertLess(bonus, more)
+                self.assertLessEqual(double - 1, 2 * (bonus - 1))
+                self.assertLess(double * author_malus(10, 100, 200), 1)
+
+    def test_33_the_bonus_is_for_the_cpu_hours_of_the_author(self):
+        top_month = self.rundb.userdb.top_month
+        self.addCleanup(top_month.delete_many, {})
+        rows = {"aa": 300.0, "bb": 0, "other": 9000.0}
+        top_month.insert_many(
+            {"username": name, "cpu_hours": hours} for name, hours in rows.items()
+        )
+        # An author with no row has no bonus.
+        authors = ("aa", "bb", "cc")
+        self.assertEqual(
+            self.rundb.userdb.get_cpu_hours(authors), {"aa": 300.0, "bb": 0}
+        )
+        itps = self._update_itp(*[{"args": {"username": name}} for name in authors])
+        self.assertAlmostEqual(itps[0], 1.02 * itps[2])
+        self.assertAlmostEqual(itps[1], itps[2])
+        # The malus counts against the bonus.
+        itps = self._update_itp({}, {}, {"args": {"username": "cc"}})
+        self.assertAlmostEqual(itps[0], 1.02 * author_malus(2, 3, 100) * itps[2])
+        # An author whose runs all wait for an approval has the bonus too.
+        waiting = {"run": {"approved": False}}
+        itps = self._update_itp(waiting, {"args": {"username": "cc"}})
+        self.assertAlmostEqual(itps[0], 1.02 * itps[1])
 
 
 class UpdateBooksTest(unittest.TestCase):

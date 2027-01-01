@@ -462,16 +462,19 @@ order:
 4. Among them, the run with the highest `itp`.
 5. Among equals, the oldest run.
 
-The `itp` is the Gittins index of the run times a malus for the open runs of its
-author, plus a bonus for the idle hours of the run. The primary instance
-computes it for every unfinished run once a minute.
+The `itp` is the Gittins index of the run, times a malus for the open runs of
+its author and a bonus for the CPU time that the author gives, plus a bonus for
+the idle hours of the run. The primary instance computes it for every unfinished
+run once a minute.
 
 ### Formula of the itp
 
 ```
-itp = malus * index + 0.5 * idle hours
+itp = malus * CPU bonus * index + 0.5 * idle hours
 
 malus = (1 - (n - 1) / N) ^ (T / 100)
+
+CPU bonus = 1 + 0.01 * log2(1 + H / 100)
 
 index = throughput * holding cost * game index / tc_ratio
 
@@ -483,7 +486,8 @@ game index = 141000 / games left             others
 |------|-------|
 | `N` | The runs in the queue: unfinished, approved, and with a `priority` of 0 or more |
 | `n` | Those of the author; 0 counts as 1 |
-| `T` | The hours to empty the queue: the core hours that the `N` runs have left, over the cores of the fleet |
+| `T` | The hours to empty the queue: the CPU hours at the reference speed that the `N` runs have left, over the cores of the fleet |
+| `H` | The CPU hours of the author on the monthly contributors page: those that their workers gave to the unfinished runs and to the runs started in the last 30 days; 0 for an author who is not on it |
 | idle hours | The hours since the last games of the run (`last_updated`), or since its return to the queue (`reopened`) if that is later; 0 while it has workers |
 | `throughput` | The percentage set on the run; below 1 it counts as 1, above 500 as 500 |
 | holding cost | What an hour of the wait of the run costs, against an hour of an STC for a gain |
@@ -516,8 +520,8 @@ A simplification is an STC or an LTC whose bounds have their middle below 0.
 An SPRT that ends at its last game is rejected, so its index is never below that
 of a rejection after its games left.
 
-With bounds 2 normalized Elo apart, and a malus of 1, a new SPRT has these
-`itp`:
+With bounds 2 normalized Elo apart, and a malus and a CPU bonus of 1, a new SPRT
+has these `itp`:
 
 | New SPRT | For a gain | Simplification |
 |----------|------------|----------------|
@@ -629,6 +633,40 @@ empty the queue. In a queue of 100 runs it is:
   Equation 21. The Gittins index is the rate here.
 - No theorem says that the malus is the best one, and the 100 hours are a
   choice.
+
+### CPU bonus of an author
+
+The bonus is for an author whose workers play the runs of everyone:
+
+| CPU hours `H` | 0 | 100 | 500 | 2000 | 10000 | 100000 |
+|---------------|---|-----|-----|------|-------|--------|
+| CPU bonus | 1.00 | 1.01 | 1.03 | 1.04 | 1.07 | 1.10 |
+
+- The CPU hours are at the reference speed: the games times the threads and the
+  length of a game at the time control of the run. A worker scales the time
+  control by its speed, so a thread at the reference of 672000 nps gives up to
+  24 CPU hours a day, and one at twice that speed up to 48.
+- The bonus moves a run past others, and does not give it that much more of the
+  workers: most of them play the few runs with the highest `itp`.
+- It weighs the cost of an hour of the wait of the runs of the author. The index
+  is linear in that cost (Definition IV.2 above), so the order minimizes the
+  mean of the weighted costs (Theorem V.1).
+- The logarithm is the history term of the Network of Favors, a grid of labs
+  that share CPU time and serve first who gave more: Andrade, Brasileiro, Cirne
+  and Mowbray, [Discouraging Free Riding in a Peer-to-Peer CPU-Sharing
+  Grid](https://hpdc.sci.utah.edu/2004/papers/32.pdf), Equation 3. That equation
+  also adds the CPU time given less the CPU time used, and the bonus does not:
+  the runs of an author serve the project.
+- Every hour raises the bonus, and it has no step to stop at. On a site that
+  rewards its users at thresholds, they do more just before a threshold and
+  return to their habit after it: Anderson, Huttenlocher, Kleinberg and
+  Leskovec, [Steering User Behavior with
+  Badges](https://www.cs.cornell.edu/home/kleinber/www13-badges.pdf), Figure 3.
+- The bonus counts against the malus, and does not make up for that of many runs
+  in a long queue. In a queue of 100 runs and 200 hours, 100000 CPU hours make
+  up for the malus of 5 runs, not for that of 6. In one of 100 runs and 50 hours
+  the malus of 10 runs is 0.95, and 2750 CPU hours make up for it.
+- No theorem gives the 0.01 and the 100 hours. They are a choice.
 
 ### Rotation, failures and idle runs
 
