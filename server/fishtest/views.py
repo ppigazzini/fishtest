@@ -344,24 +344,30 @@ def _build_unfinished_run_tables(
     `runs` has the runs of every user, so a run has the same position in the table of
     /tests and in the one of its author.
     """
-    pending = runs["pending"]
+    pending: list[tuple[int, dict]] = []
+    queued: list[tuple[int, dict]] = []
+    # The approved runs and the others are in one list, in the order of the workers. A
+    # run that waits for its approval has the place that it would take in the queue.
+    for run in runs["pending"]:
+        (queued if run.get("approved") else pending).append((len(queued) + 1, run))
     runs_by_panel = {
-        "pending": ("Pending approval", [r for r in pending if not r.get("approved")]),
-        "paused": ("Queued", [r for r in pending if r.get("approved")]),
-        "active": ("Active", runs["active"]),
+        "pending": ("Pending approval", pending),
+        "paused": ("Queued", queued),
+        "active": ("Active", list(enumerate(runs["active"], start=1))),
     }
     tables: dict[str, _RunTable] = {}
-    for panel, (heading, panel_runs) in runs_by_panel.items():
-        numbered = [
+    for panel, (heading, placed) in runs_by_panel.items():
+        shown = [
             (position, run)
-            for position, run in enumerate(panel_runs, start=1)
+            for position, run in placed
             if username in ("", run["args"]["username"])
         ]
+        panel_runs = [run for _, run in shown]
         rows = build_run_table_rows(
-            [run for _, run in numbered],
+            panel_runs,
             allow_github_api_calls=allow_github_api_calls,
         )
-        for (position, _), row in zip(numbered, rows, strict=True):
+        for (position, _), row in zip(shown, rows, strict=True):
             row["position"] = position
         filters, count = None, str(len(rows))
         if panel in _RUN_FILTER_COOKIES and not username:
@@ -373,7 +379,7 @@ def _build_unfinished_run_tables(
             "rows": rows,
             "count_text": f"{heading} - {count} tests",
             "filters": filters,
-            "numbered": bool(username),
+            "numbered": panel == "pending" or bool(username),
         }
     return tables
 

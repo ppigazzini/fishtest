@@ -768,6 +768,12 @@ class TestRunPositions(UiUserTestCase):
             for i, run in enumerate(queue)
         ]
 
+    def _panel(self, run):
+        """Return the panel of a run that is not finished."""
+        if run["workers"]:
+            return "active"
+        return "paused" if run["approved"] else "pending"
+
     def _tables(self, path, runs):
         """Return the rows of each table in the page, after a check of the poll.
 
@@ -808,7 +814,7 @@ class TestRunPositions(UiUserTestCase):
                     table = text[: text.index(f'<tbody id="{panel}-tbody"')]
                     self.assertEqual(
                         "run-table-numbered" in table[table.rindex("<table") :],
-                        path != "/tests",
+                        panel == "pending" or path != "/tests",
                     )
                 count = str(len(rows))
                 if path == "/tests" and f"{panel}_hidden_runs" in self.client.cookies:
@@ -833,27 +839,30 @@ class TestRunPositions(UiUserTestCase):
                 mine = {
                     r["_id"] for r in runs if r["args"]["username"] == self.username
                 }
+                queued = [r for r in runs if self._panel(r) == "paused"]
+                keys = {
+                    r["_id"]: (
+                        -r["args"]["priority"],
+                        -r["args"]["itp"],
+                        r["start_time"],
+                    )
+                    for r in runs
+                }
                 self.client.cookies.delete("active_hidden_runs")
                 self.client.cookies.delete("paused_hidden_runs")
                 tables = self._tables("/tests", runs)
                 for panel, rows in tables.items():
-                    # The runs of the table in the order in which workers take them
-                    waiting = [
-                        (-r["args"]["priority"], -r["args"]["itp"], r["start_time"], r)
-                        for r in runs
-                        if not r["workers"] and r["approved"] == (panel == "paused")
-                    ]
-                    if panel == "active":
-                        want = {r["_id"] for r in runs if r["workers"]}
-                        self.assertEqual({run_id for _, run_id, _ in rows}, want)
+                    want = {r["_id"] for r in runs if self._panel(r) == panel}
+                    self.assertEqual({run_id for _, run_id, _ in rows}, want)
+                    places = [position for position, *_ in rows]
+                    if panel == "pending":
+                        self.assertEqual(places, sorted(places))
+                    else:
+                        self.assertEqual(places, list(range(1, len(rows) + 1)))
+                    # Workers take these approved runs before the run.
                     for position, run_id, _ in rows if panel != "active" else ():
-                        (own,) = (key for *key, r in waiting if r["_id"] == run_id)
-                        before = sum(key < own for *key, _ in waiting)
-                        self.assertEqual(position, before + 1)
-                    self.assertEqual(
-                        [position for position, *_ in rows],
-                        list(range(1, len(rows) + 1)),
-                    )
+                        before = [r for r in queued if keys[r["_id"]] < keys[run_id]]
+                        self.assertEqual(position, len(before) + 1)
 
                 # The page of the user has the same positions, for a part of the rows.
                 self.assertEqual(

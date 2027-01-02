@@ -751,17 +751,22 @@ Behavior notes:
 
 ## Position of a run
 
-A row of the Pending approval, the Queued and the Active table starts with the
-position of the run in that table, from 1. A row of the Failed and the Finished
+A row of the Queued and the Active table starts with the position of the run in
+that table, from 1. A row of the Pending approval table starts with the place
+that the run would take in the Queued table. A row of the Failed and the Finished
 table starts with the date of the run.
 
-- The position counts every run of the table. The [run filters](#run-filters) do
+- The position counts every run of its table. The [run filters](#run-filters) do
   not change it, and `/tests/user/{username}` shows the position in the table of
   `/tests`.
 - Where a table shows a part of its runs, a row has two numbers: `3 (12)` is the
   third row in view, and the 12th run of the whole table. This is so on
   `/tests/user/{username}`, and on `/tests` if the run filters hide a run. The
   server sends the position, and `application.css` counts the rows in view.
+- The rows of the Pending approval table always have two numbers: `1 (12)` is its
+  first row, and the run would be the 12th of the queue if approved now. It is an
+  estimate, as the malus of the author counts a run only after its approval: the
+  run often takes a later place. A wrong `priority` is easy to see, as `1 (1)`.
 - The position in the Queued table is the place among the approved runs that
   wait for a worker, in the order of [Queued runs](#queued-runs).
 - A poll brings the new positions.

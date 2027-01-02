@@ -1167,9 +1167,9 @@ link back to its normal color.
 
 The `row` payload is shaped by `build_run_table_rows()` in
 `server/fishtest/http/template_helpers.py`. Its `diff_url` field is derived
-from the canonical run diff URL builder. Its `position` is the one of an
-unfinished run in its table, and 0 for a finished run, whose row has the
-`start_date_label` instead.
+from the canonical run diff URL builder. Its `position` is 0 for a finished run,
+whose row has the `start_date_label` instead. See [Position of a
+run](ui-reference.md#position-of-a-run).
 
 ### `tasks_content_fragment.html.j2`
 

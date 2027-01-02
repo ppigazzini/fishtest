@@ -399,8 +399,8 @@ legend {
   white-space: nowrap;
 }
 
-/* Where a table shows a part of its runs, each row has its number in view before
-   the position: 3 (12). */
+/* A table of pending runs, or of a part of its runs, has the number of the row in
+   view before the position: 3 (12). */
 .run-table > tbody {
   counter-reset: row;
 }
