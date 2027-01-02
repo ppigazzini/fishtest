@@ -10,6 +10,7 @@
 {% set panel_id = panel_id if panel_id is defined else (toggle if toggle else 'finished') %}
 {% set count_text = count_text if count_text is defined else none %}
 {% set run_filters = run_filters if run_filters is defined else none %}
+{% set scroll = scroll if scroll is defined else false %}
 
 <h4>
 {% if toggle %}
@@ -51,8 +52,11 @@
     {% include "pagination.html.j2" %}
   {% endwith %}
 
-  <div class="table-responsive-lg">
-    <table class="table table-sm run-table">
+  {# A poll replaces the focused row, and the window keeps the keys that scroll it.
+     Details: docs/architecture.md (section: "Swapping and morphing"). #}
+  <div class="{{ 'overflow-auto queue-panel-scroll mb-3' if scroll else 'table-responsive-lg' }}"
+       {%- if scroll %} tabindex="0" role="region" aria-labelledby="{{ panel_id }}-count"{% endif %}>
+    <table class="table table-sm run-table{{ ' mb-0' if scroll }}">
       <thead></thead>
       <tbody id="{{ panel_id }}-tbody">
         {% for row in runs %}

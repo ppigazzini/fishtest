@@ -354,7 +354,8 @@ legend {
   border: 1px solid rgba(0, 0, 0, 0.15);
 }
 
-.machines-panel-scroll {
+.machines-panel-scroll,
+.queue-panel-scroll {
   max-height: var(--machines-panel-max-height);
 }
 

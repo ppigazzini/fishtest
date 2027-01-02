@@ -768,6 +768,12 @@ its cores and its workers: `itp: 104.4 (x0.90) prio: 0`.
   malus alone is below 1, a bonus alone above it. The `itp` shown includes it.
 - `prio` is the `priority` of the run.
 
+The Queued table scrolls in a window with the height of the Workers one,
+`--machines-panel-max-height`. The heading and the [run filters](#run-filters)
+stay above the window, and a poll keeps the place of the scroll. The window
+takes the keyboard focus, and then the arrow and the page keys scroll it. A poll
+replaces the rows, so a link or a bell in a row loses the focus.
+
 The ids, the cookies and the status of the queued runs use the name `paused`.
 
 ## Run filters

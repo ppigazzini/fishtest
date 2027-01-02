@@ -517,6 +517,7 @@ Reusable partial included by other templates.
 | `toggle` | string or None |
 | `toggle_state` | `"Hide"` or `"Show"` |
 | `run_filters` | dict or None: the context of `run_filters_fragment.html.j2` |
+| `scroll` | bool: the table scrolls in a window |
 
 ### `run_tables.html.j2`
 

@@ -656,3 +656,13 @@ class TestRunFilters(UiUserTestCase):
         for path in ("/tests", f"/tests/user/{self.username}"):
             for text in self._tables(path=path):
                 self.assertNotIn("/tests/delete", text)
+
+    def test_the_queued_table_is_in_a_scrolling_window(self):
+        window = (
+            r'<div class="overflow-auto queue-panel-scroll mb-3" tabindex="0"'
+            r' role="region" aria-labelledby="paused-count">\s+<table[^>]*>'
+        )
+        for path in ("/tests", f"/tests/user/{self.username}"):
+            page, _ = self._tables(path=path)
+            self.assertEqual(page.count("queue-panel-scroll"), 1)
+            self.assertRegex(page, window + r'\s+<thead></thead>\s+<tbody id="paused-')
