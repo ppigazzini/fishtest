@@ -56,7 +56,22 @@
     {% endif %}
   </td>
 
+  {# Two lines of the message, and the button that run_info.js shows on a longer one.
+     Details: docs/ui-reference.md (section: "Message of a run"). #}
   <td class="run-info">
-    {{ row.info_html }}
+    {% if panel_id in ("paused", "active", "finished") %}
+      <div class="run-info-cut">
+        <div>{{ row.info_html }}</div>
+        <button
+          type="button"
+          class="btn btn-link btn-sm run-info-more"
+          aria-label="more of the message of {{ row.new_tag_short }}"
+          aria-haspopup="dialog"
+          hidden
+        >more</button>
+      </div>
+    {% else %}
+      {{ row.info_html }}
+    {% endif %}
   </td>
 </tr>

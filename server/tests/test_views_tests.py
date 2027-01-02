@@ -2,6 +2,7 @@
 """Test `/tests` and `/tests/user/{username}` UI route contracts."""
 
 import copy
+import html
 import random
 import re
 from datetime import UTC, datetime, timedelta
@@ -712,12 +713,21 @@ _QUEUE = {
             "llr": {"type": "number", "minimum": -3, "maximum": 3},
             "priority": {"type": "integer", "minimum": -1, "maximum": 1},
             "itp": {"type": "integer", "minimum": 99, "maximum": 101},
+            # Printable text of some lines, with markup
+            "info": {"type": "string", "pattern": "^([ -~]|\n|<br>|&lt;){0,300}$"},
         },
     },
 }
 _QUEUE["items"]["required"] = list(_QUEUE["items"]["properties"])
 # The position, the id and the state of a row.
 _ROWS = Validator(list[tuple[Annotated[int, Ge(1)], str, bool]])
+
+
+# The message of a run in a table that cuts it, with the button that the script shows.
+_CUT_MESSAGE = (
+    r'^\s*<div class="run-info-cut">\s*<div>(.*)</div>\s*'
+    r"<button[^>]*\shidden\s*>more</button>\s*</div>\s*$"
+)
 
 
 class TestRunPositions(UiUserTestCase):
@@ -757,6 +767,7 @@ class TestRunPositions(UiUserTestCase):
                     "resolved_new": "0" * 40,
                     "tests_repo": self.tests_repo,
                     "sprt": sprt | {"llr": run["llr"]},
+                    "info": run["info"],
                 },
                 "start_time": now - timedelta(minutes=i),
                 "finished": False,
@@ -778,8 +789,10 @@ class TestRunPositions(UiUserTestCase):
         """Return the rows of each table in the page, after a check of the poll.
 
         The heading of a table counts its rows, and the poll of a page with no rows is
-        the last one.
+        the last one. A row has the whole message of its run, and a button for it where
+        the style cuts the message: in every table but the one of the pending runs.
         """
+        messages = {run["_id"]: run["args"]["info"] for run in runs}
         tables = []
         for url, headers in (
             (path, {}),
@@ -809,6 +822,16 @@ class TestRunPositions(UiUserTestCase):
                     for run_id, attributes, position in rows
                 ]
                 _ROWS.validate(tables[-1][panel])
+                cells = re.findall(r'<td class="run-info">(.*?)</td>', body, re.DOTALL)
+                for (run_id, *_), cell in zip(rows, cells, strict=True):
+                    cut = re.search(_CUT_MESSAGE, cell, re.DOTALL)
+                    self.assertEqual(cut is None, panel == "pending")
+                    self.assertEqual("<button" in cell, panel != "pending")
+                    message = cut.group(1) if cut else cell
+                    self.assertEqual(
+                        html.unescape(message.replace("<br>", "\n")).strip(),
+                        messages[run_id].strip(),
+                    )
                 if not headers:
                     # The page of a user has the number of each row too.
                     table = text[: text.index(f'<tbody id="{panel}-tbody"')]
@@ -904,3 +927,20 @@ class TestRunPositions(UiUserTestCase):
                     ).group(0)
                     self.assertEqual(re.findall(self.DATE, row), [date])
                     self.assertNotIn("run-position", row)
+                    self.assertEqual("run-info-more" in row, panel == "finished")
+
+    def test_a_swap_leaves_the_popover_of_the_messages(self):
+        for path in (
+            "/tests",
+            "/tests?page=2",
+            f"/tests/user/{self.username}",
+            "/tests/finished",
+        ):
+            with self.subTest(path=path):
+                page = self.client.get(path).text
+                self.assertEqual(page.count('id="run-info-popover"'), 1)
+                self.assertEqual(page.count("/static/js/run_info.js"), 1)
+                fragment = self.client.get(path, headers={"HX-Request": "true"}).text
+                if "<html" not in fragment:
+                    self.assertNotIn("run-info-popover", fragment)
+                    self.assertNotIn("run_info.js", fragment)

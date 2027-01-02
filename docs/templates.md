@@ -304,6 +304,7 @@ fragments; others are shared partials included by page or fragment templates.
 | `pending_users_nav_fragment.html.j2` | shared nav anchor fragment | Included server-side in `base.html.j2` and returned by `/user_management/pending_count` to refresh `#pending-users-nav` |
 | `poll_stop_fragment.html.j2` | shared OOB partial | Renders `<div id="{poller_id}" hx-swap-oob="delete">`; included by a terminal poll response to remove its driver element and stop the poll |
 | `run_filters_fragment.html.j2` | shared controls partial | Included by `run_table.html.j2` for a table with `run_filters` |
+| `run_info_popover_fragment.html.j2` | shared popover partial | Included by `tests.html.j2`, `tests_user.html.j2` and `tests_finished.html.j2`, outside every swap target |
 | `run_table.html.j2` | shared table partial | Renders one run table shell and includes row markup |
 | `run_table_row_fragment.html.j2` | row fragment | Renders `<tr>` rows; included by `run_table.html.j2`, and by `tests_run_tables_fragment.html.j2` inside the `<template id="<panel>-tbody" hx-swap-oob="innerHTML">` wrappers |
 | `run_tables.html.j2` | shared table-group partial | Composes pending, active, and finished run tables |
@@ -809,6 +810,8 @@ Run-table row contract:
    server and `static/js/run_filters.js` set `hidden` by the same rule.
 - The rows stay in the order of the server. The stripes of `.run-table` count
    the rows with no `hidden` attribute, so they do not use `.table-striped`.
+- The `panel_id` of the table decides if a row cuts the message of its run. See
+   [Message of a run](ui-reference.md#message-of-a-run).
 
 ### `tests_view_detail_fragment.html.j2`
 
@@ -1019,6 +1022,11 @@ submissions preserve the live table state.
 `run_table.html.j2` includes it above the Active and the Queued table, on page 1
 of `/tests`. See [Run filters](ui-reference.md#run-filters).
 
+### `run_info_popover_fragment.html.j2`
+
+It has no context keys. It loads `static/js/run_info.js`, so a page includes it
+once, after its run tables.
+
 ### `tests_run_tables_fragment.html.j2`
 
 | Key | Type | Description |
@@ -1164,6 +1172,7 @@ link back to its normal color.
 |-----|------|
 | `row` | run row dict |
 | `show_gauge` | bool |
+| `panel_id` | string: `pending`, `paused`, `failed`, `active` or `finished` |
 
 The `row` payload is shaped by `build_run_table_rows()` in
 `server/fishtest/http/template_helpers.py`. Its `diff_url` field is derived

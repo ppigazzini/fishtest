@@ -394,6 +394,49 @@ legend {
   text-align: center;
 }
 
+/* Two lines of the message of a run. Any character can end a line, so the width of
+   the column has a minimum. */
+.run-info-cut {
+  position: relative;
+  min-width: 10rem;
+}
+
+.run-info-cut > div {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* The second line fades out under the button, so that the button takes no room. */
+.run-info-cut > div:has(+ .run-info-more:not([hidden])) {
+  mask:
+    linear-gradient(#000, #000) top / 100% 1lh no-repeat,
+    linear-gradient(to left, transparent 3rem, #000 5rem) bottom / 100% 1lh
+      no-repeat;
+}
+
+.run-info-more {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: max(1lh, 24px);
+}
+
+.run-info-popover {
+  width: min(40rem, 100vw - 2rem);
+  max-height: 80vh;
+  padding: 1rem;
+  color: var(--bs-body-color);
+  background-color: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  overflow-wrap: anywhere;
+}
+
 .run-position {
   text-align: end;
   white-space: nowrap;

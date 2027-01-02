@@ -481,6 +481,11 @@ pre[class*="time-odds"] {
   --bs-modal-header-border-color: var(--bs-modal-border-color);
 }
 
+.run-info-popover {
+  background-color: var(--bg-dark-2);
+  border-color: var(--bg-dark-3);
+}
+
 /* remove transparency of background */
 .alert-success.alert-success-non-transparent {
   --bs-alert-bg: rgba(32, 51, 32, 1);

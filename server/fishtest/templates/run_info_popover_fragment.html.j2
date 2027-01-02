@@ -1,0 +1,22 @@
+{# A page includes it outside its tables and its swap targets, so a swap leaves it.
+   Details: docs/ui-reference.md (section: "Message of a run"). #}
+<div
+  id="run-info-popover"
+  class="run-info-popover"
+  popover
+  role="dialog"
+  aria-labelledby="run-info-title"
+  tabindex="-1"
+  autofocus
+>
+  <button
+    type="button"
+    class="btn-close float-end"
+    popovertarget="run-info-popover"
+    popovertargetaction="hide"
+    aria-label="Close"
+  ></button>
+  <h5 id="run-info-title"></h5>
+  <div id="run-info-text"></div>
+</div>
+<script src="{{ static_url('fishtest:static/js/run_info.js') }}"></script>

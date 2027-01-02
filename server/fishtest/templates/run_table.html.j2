@@ -55,7 +55,7 @@
 
   {# A poll replaces the focused row, and the window keeps the keys that scroll it.
      Details: docs/architecture.md (section: "Swapping and morphing"). #}
-  <div class="{{ 'overflow-auto queue-panel-scroll mb-3' if scroll else 'table-responsive-lg' }}"
+  <div class="{{ 'overflow-auto queue-panel-scroll mb-3' if scroll else 'table-responsive-xl' }}"
        {%- if scroll %} tabindex="0" role="region" aria-labelledby="{{ panel_id }}-count"{% endif %}>
     <table class="table table-sm run-table{{ ' run-table-numbered' if numbered }}{{ ' mb-0' if scroll }}">
       <thead></thead>

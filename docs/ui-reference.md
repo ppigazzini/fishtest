@@ -841,6 +841,31 @@ threads in it, and the limits are between the ratios of the form:
   in the page and in the answer of a poll. A hidden row has the `hidden`
   attribute.
 
+## Message of a run
+
+A row of the Queued, the Active and the Finished table shows two lines of the
+message of the run, on `/tests`, `/tests/user/{username}` and `/tests/finished`.
+A message that is longer has a "more" button, which opens the whole text in a
+popover.
+
+- A row of the Pending approval table shows the whole message: an approver has to
+  read all of it. The Failed table shows it too.
+- The server sends the whole message in every row, and the style cuts it, so a
+  screen reader and the search of the browser find all of the text.
+- `static/js/run_info.js` shows the button only where the text is cut at the width
+  of the column. The button covers the end of the second line, so a row has the
+  same height with and without it.
+- The column has a minimum width. On a narrow page the table scrolls sideways in
+  its frame, and not the page.
+- The popover is outside the tables. A poll replaces the rows and leaves it open.
+- Escape, the close button and a click outside close it. The focus then goes back
+  to the button of the run, also after a poll.
+
+There is no tooltip: it does not open on a phone or from the keyboard. See
+[Truncation](https://primer.style/accessibility/patterns/truncation) in the
+guidelines of Primer and the [Popover
+API](https://developer.mozilla.org/docs/Web/API/Popover_API).
+
 ## Delete a test
 
 `/tests/view/{id}` has a delete button for an approver, with a Confirm, on every
