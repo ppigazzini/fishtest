@@ -1,11 +1,4 @@
 {% extends "base.html.j2" %}
-{% block head %}
-  {% if run_tables_ctx is defined and run_tables_ctx.active_run_filters is defined and run_tables_ctx.active_run_filters and run_tables_ctx.active_run_filters.style_text %}
-    <style id="active-run-filter-style">
-      {{ run_tables_ctx.active_run_filters.style_text }}
-    </style>
-  {% endif %}
-{% endblock %}
 {% block body %}
 <link
   rel="stylesheet"
@@ -110,16 +103,12 @@
     </section>
   </section>
   <script src="{{ static_url('fishtest:static/js/tests_homepage.js') }}"></script>
-  <script src="{{ static_url('fishtest:static/js/active_run_filters.js') }}"></script>
+  <script src="{{ static_url('fishtest:static/js/run_filters.js') }}"></script>
 {% endif %}
 
 {% if run_tables_ctx is defined %}
   {% with
-    pending_approval_runs=run_tables_ctx.pending_approval_runs,
-    paused_runs=run_tables_ctx.paused_runs,
-    active_runs=run_tables_ctx.active_runs,
-    active_count_text=run_tables_ctx.active_count_text,
-    active_run_filters=run_tables_ctx.active_run_filters,
+    unfinished_run_tables=run_tables_ctx.unfinished_run_tables,
     failed_runs=run_tables_ctx.failed_runs,
     finished_runs=run_tables_ctx.finished_runs,
     num_finished_runs=run_tables_ctx.num_finished_runs,

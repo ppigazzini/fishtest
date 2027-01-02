@@ -16,10 +16,12 @@
 {% if page_idx == 0 %}
 
   {% with
-    runs=pending_approval_runs,
+    runs=unfinished_run_tables.pending.rows,
     show_delete=True,
-    header='Pending approval',
-    count=pending_approval_runs | length,
+    header=unfinished_run_tables.pending.heading,
+    count=unfinished_run_tables.pending.rows | length,
+    count_text=unfinished_run_tables.pending.count_text,
+    run_filters=unfinished_run_tables.pending.filters,
     toggle=pending_toggle,
     cookie_name=pending_toggle ~ '_state',
     toggle_state=toggle_states.get(pending_toggle, 'Show'),
@@ -31,10 +33,12 @@
   {% endwith %}
 
   {% with
-    runs=paused_runs,
+    runs=unfinished_run_tables.paused.rows,
     show_delete=True,
-    header='Queued',
-    count=paused_runs | length,
+    header=unfinished_run_tables.paused.heading,
+    count=unfinished_run_tables.paused.rows | length,
+    count_text=unfinished_run_tables.paused.count_text,
+    run_filters=unfinished_run_tables.paused.filters,
     toggle=paused_toggle,
     cookie_name=paused_toggle ~ '_state',
     toggle_state=toggle_states.get(paused_toggle, 'Show'),
@@ -61,18 +65,17 @@
   {% endwith %}
 
   {% with
-    runs=active_runs,
-    header='Active',
-    count_text=active_count_text if active_count_text is defined else none,
+    runs=unfinished_run_tables.active.rows,
+    header=unfinished_run_tables.active.heading,
+    count=unfinished_run_tables.active.rows | length,
+    count_text=unfinished_run_tables.active.count_text,
+    run_filters=unfinished_run_tables.active.filters,
     toggle=active_toggle,
     cookie_name=active_toggle ~ '_state',
     toggle_state=toggle_states.get(active_toggle, 'Show'),
-    count=active_runs | length,
     alt='No active tests',
     show_gauge=show_gauge,
-    panel_id='active',
-    active_run_filters=active_run_filters if active_run_filters is defined else none,
-    filters_template=('active_run_filters_fragment.html.j2' if (username is not defined or not username) else none)
+    panel_id='active'
   %}
     {% include "run_table.html.j2" %}
   {% endwith %}

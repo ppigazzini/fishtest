@@ -479,11 +479,13 @@ cookie, from `X-Forwarded-Proto` first. The names without the prefix:
    normalizes the current filter state. An anonymous response writes only
    `machines_sort` and `machines_order`, and leaves the page, the search, and
    `My workers` a logged-in user saved.
-- `active_run_filters` is written by `static/js/active_run_filters.js` and
-   preserves the Active runs filter selection across the three dimensions
-   (test type, time control, and threads).
-- `active_run_filters_panel` is written by `static/js/active_run_filters.js`
-   and preserves whether the expandable Active runs filter controls are shown.
+- `active_hidden_runs` and `paused_hidden_runs` are written by
+   `static/js/run_filters.js` and hold the values of the clear checkboxes of the
+   [run filters](#run-filters), separated by commas. With every checkbox checked
+   there is no cookie, so a new checkbox starts checked.
+- `active_run_filters_panel` and `paused_run_filters_panel` are written by
+   `static/js/run_filters.js` and hold `hidden` while the checkboxes are out of
+   view.
 - `<prefix>pending_state`, `<prefix>paused_state`, `<prefix>failed_state`,
    `<prefix>active_state` and `<prefix>finished_state` are written by the
    toggle handler in `static/js/application.js` and preserve which run-table
@@ -768,68 +770,47 @@ its cores and its workers: `itp: 104.4 (x0.90) prio: 0`.
 
 The ids, the cookies and the status of the queued runs use the name `paused`.
 
-## Active runs type filter
+## Run filters
 
-The Active runs panel on `/tests` provides client-side checkboxes for
-filtering visible runs.  The controls use a
-compact ellipsis toggle plus three independent dimensions matching the
-new-test submission page:
+The Active and the Queued table of `/tests` have checkboxes that select the runs
+to show. Each table has its own selection. The tables of
+`/tests/user/{username}` have no checkboxes.
 
-| Dimension | Checkboxes | Classification |
-|-----------|------------|---------------|
-| Test type | SPRT, SPSA, NumGames | `spsa` if SPSA params present; `sprt` if SPRT bounds present; `numgames` otherwise |
-| Time control | STC, LTC | `get_tc_ratio(tc, threads) > 4` → LTC; else STC |
-| Threads | ST, SMP | `threads > 1` → SMP; else ST |
+| Group | Checkbox | Runs |
+|-------|----------|------|
+| Type | SPRT, SPSA, Games | By the kind of test; Games is a test of a fixed number of games |
+| Bounds | Gain | An SPRT with the middle of its bounds at 0 or above |
+| Bounds | NoGain | An SPRT with the middle of its bounds below 0, a non-regression test |
+| TC | STC, LTC, VLTC | A TC ratio up to 5, up to 17, and above 17 |
+| Threads | ST, SMP | One thread, and more |
+| Prio | <0, =0, >0 | By the `priority` of the run |
 
-An "All" master checkbox checks or unchecks all dimension checkboxes.
+The TC and the threads together are six of the test types of the new-test form:
+an STC SMP has the values STC and SMP. The other two have the TC of one of the
+six: a PT that of an LTC, and a PT SMP that of a VLTC SMP. The TC ratio is that
+of the [formula of the itp](architecture.md#formula-of-the-itp), with the
+threads in it, and the limits are between the ratios of the form:
 
-Filtering uses AND between dimensions and OR within each dimension:
-a row is visible when it matches at least one checked value in **every**
-dimension.
+| Test type | One thread | SMP |
+|-----------|------------|-----|
+| STC | 1 (`10+0.1`) | 4 (`5+0.05`, 8 threads) |
+| LTC | 6 (`60+0.6`) | 16 (`20+0.2`, 8 threads) |
+| VLTC | 18 (`180+1.8`) | 48 (`60+0.6`, 8 threads) |
 
-Behavior notes:
+- A run is hidden if the checkbox of one of its values is clear. An SPSA run and
+  a run of fixed games have no bounds, so the Bounds checkboxes leave them.
+- "All" checks or clears every checkbox, and has the indeterminate state if only
+  some are checked.
+- With a checkbox clear, the heading shows all the runs and those in view:
+  `Queued - 102 (17) tests`.
+- The runs in view keep their order, and the stripes of the table follow them.
+- The ellipsis button shows or hides the checkboxes.
+- The server renders the rows, the checkboxes and the heading from the cookies,
+  in the page and in the answer of a poll. A hidden row has the `hidden`
+  attribute.
 
-- Each table row carries three `data-*` attributes (`data-test-type`,
-   `data-time-control`, `data-threads`) with a single value per dimension,
-   computed by the server template.
-- After the page is loaded, filtering remains client-side and uses those
-   server-rendered attributes.
-- The filter controls sit inside the Active panel's collapse section
-  (matching the workers table filter placement).
-- The Active filter bar remains visible even when there are zero active runs,
-   so users can inspect or change persisted filter state before new runs appear.
-- The ellipsis toggle shows or hides the filter controls without leaving
-   the Active panel.
-- Checkboxes are grouped by dimension with small text labels (Type, TC,
-   Threads).  On desktop the controls stay on one inline row.  On mobile
-   the ellipsis stays pinned at the left while the filter grid opens beside
-   it, with the All checkbox on the first row and aligned checkbox columns.
-- The "All" checkbox uses the indeterminate state when some (but not all)
-  checkboxes are checked.
-- The Active header keeps parentheses whenever a non-`All` filter state is
-   active, even when the filtered count equals the total. Parentheses disappear
-   only when the effective filter state is truly `All`.
-- The panel header count updates to show both total and filtered counts
-  when a filter is active: "Active - N (M) tests".
-- Filter state is persisted in the `active_run_filters` cookie using the shared
-   long-lived UI-cookie policy. When all checkboxes are checked the cookie is
-   cleared.
-- On page reload, `/tests` restores the cookie-backed filter state in the first
-   HTML response, including the checkbox state, filtered count text, and initial
-   row-hide CSS. Hidden categories therefore do not flash briefly before the
-   browser restores the filter logic.
-- Active-row zebra striping follows the same visible-row pattern as the other
-   filtered tables. The Active filter logic keeps the visible rows contiguous in
-   tbody order, so the normal alternating darker or lighter `table-striped`
-   pattern stays correct after checkbox changes and after homepage polling
-   replaces the Active tbody. The striping contract does not depend on hidden
-   categories retaining their original sibling positions.
-- Clearing every checkbox persists as an explicit empty selection, so reloads
-   keep the Active panel empty until categories are enabled again.
-- The filter panel open/closed state is persisted in the
-   `active_run_filters_panel` cookie.
-- Filters are re-applied after htmx OOB swap updates to the active runs
-  tbody, so periodic poll refreshes respect the current filter state.
+## Notification bells
+
 - Notification bell buttons initialize from browser-local follow state after
    page load and stay hidden until that state is known, which avoids transient
    wrong bell icons during reload.

@@ -17,9 +17,7 @@
 
 {% if run_tables_ctx is defined %}
   {% with
-    pending_approval_runs=run_tables_ctx.pending_approval_runs,
-    paused_runs=run_tables_ctx.paused_runs,
-    active_runs=run_tables_ctx.active_runs,
+    unfinished_run_tables=run_tables_ctx.unfinished_run_tables,
     failed_runs=run_tables_ctx.failed_runs,
     finished_runs=run_tables_ctx.finished_runs,
     num_finished_runs=run_tables_ctx.num_finished_runs,

@@ -41,7 +41,6 @@ and `http/jinja.py`.
 | `run_tables_prefix(username)` | `template_helpers.py` | Toggle prefix for run tables |
 | `tests_run_setup(...)` | `template_helpers.py` | Test form default values |
 | `tests_repo(run)` | `util.py` | Extract the canonical tests repo URL from run |
-| `get_tc_ratio(...)` | `util.py` | Time control ratio of a run |
 | `worker_name(info)` | `util.py` | Format worker name from info dict |
 | `list_to_string(values, decimals)` | `template_helpers.py` | Formats a list of floats as a string |
 | `pdf_to_string(...)` | `template_helpers.py` | Formats a probability density function |
@@ -292,7 +291,6 @@ fragments; others are shared partials included by page or fragment templates.
 | Template | Kind | Primary use |
 |----------|------|-------------|
 | `actions_content_fragment.html.j2` | htmx content fragment | Swaps `#actions-content` |
-| `active_run_filters_fragment.html.j2` | shared controls partial | Included by `run_table.html.j2` through `filters_template` for the Active panel |
 | `contributors_content_fragment.html.j2` | htmx content fragment | Swaps `#contributors-content`; includes hidden-input OOB sync |
 | `contributors_rows_fragment.html.j2` | shared row partial | Included by `contributors_content_fragment.html.j2` |
 | `tests_run_tables_fragment.html.j2` | OOB poll fragment | Shared run-table OOB payload for `/tests?live=run_tables` and `/tests/user/{username}?live=run_tables` |
@@ -305,6 +303,7 @@ fragments; others are shared partials included by page or fragment templates.
 | `pagination.html.j2` | shared pagination partial | Included by paginated pages and fragments |
 | `pending_users_nav_fragment.html.j2` | shared nav anchor fragment | Included server-side in `base.html.j2` and returned by `/user_management/pending_count` to refresh `#pending-users-nav` |
 | `poll_stop_fragment.html.j2` | shared OOB partial | Renders `<div id="{poller_id}" hx-swap-oob="delete">`; included by a terminal poll response to remove its driver element and stop the poll |
+| `run_filters_fragment.html.j2` | shared controls partial | Included by `run_table.html.j2` for a table with `run_filters` |
 | `run_table.html.j2` | shared table partial | Renders one run table shell and includes row markup |
 | `run_table_row_fragment.html.j2` | row fragment | Renders `<tr>` rows; included by `run_table.html.j2`, and by `tests_run_tables_fragment.html.j2` inside the `<template id="<panel>-tbody" hx-swap-oob="innerHTML">` wrappers |
 | `run_tables.html.j2` | shared table-group partial | Composes pending, active, and finished run tables |
@@ -518,7 +517,7 @@ Reusable partial included by other templates.
 | `toggle` | string or None |
 | `toggle_state` | `"Hide"` or `"Show"` |
 | `show_delete` | bool |
-| `active_run_filters` | dict or None |
+| `run_filters` | dict or None: the context of `run_filters_fragment.html.j2` |
 
 ### `run_tables.html.j2`
 
@@ -526,12 +525,8 @@ Reusable partial included by other templates.
 |-----|------|
 | `page_idx` | int |
 | `prefix` | string |
-| `pending_approval_runs` | list of run rows |
-| `paused_runs` | list of run rows |
+| `unfinished_run_tables` | dict of `pending`, `paused` and `active`; each: `heading`, `rows`, `count_text`, `filters` |
 | `failed_runs` | list of run rows |
-| `active_runs` | list of run rows |
-| `active_count_text` | string |
-| `active_run_filters` | dict or None |
 | `finished_runs` | list of run rows |
 | `num_finished_runs` | int |
 | `finished_runs_pages` | list |
@@ -617,9 +612,8 @@ the `tasks` list. No standalone context requirements beyond `tasks`,
 
 Behavior notes:
 
-- `tests.html.j2` forwards the homepage Active-panel first-paint filter state
-   through `run_tables_ctx`, including restored checkbox selections, filtered
-   count text, and initial hide selectors.
+- `run_tables_ctx` has the state of the run filters from the cookies: the
+   checkboxes, the count texts, and the rows that are hidden.
 - `run_tables_ctx` is intentionally lightweight. Unfinished-run rows omit
    `tasks`, `bad_tasks`, and `args.spsa.param_history`; task detail stays on
    the detail and tasks routes.
@@ -809,15 +803,11 @@ Detail-page tasks loader contract:
 
 Run-table row contract:
 
-- Run tables use the normal `.table-striped` contract.
-- Active-run filtering emits a first-paint style block that hides excluded
-   rows, and the Active filter script keeps the visible rows contiguous in tbody
-   order so the normal `.table-striped` pattern stays correct while filters are
-   active. The first-paint style block is hide-only and does not encode row
-   parity.
-- The Active row markup carries filter dimensions plus a source-order index for
-   restoring the current server order after checkbox changes and OOB swaps; it
-   does not use a row-parity contract.
+- A row of a table with run filters has its filter values in
+   `data-filter-values`, and the `hidden` attribute if a filter hides it. The
+   server and `static/js/run_filters.js` set `hidden` by the same rule.
+- The rows stay in the order of the server. The stripes of `.run-table` count
+   the rows with no `hidden` attribute, so they do not use `.table-striped`.
 
 ### `tests_view_detail_fragment.html.j2`
 
@@ -995,19 +985,6 @@ Same context as `actions.html.j2` (`actions`, `visible_actions`, `num_actions`, 
 `actions.html.j2` renders the page shell and filter form, then includes
 `actions_content_fragment.html.j2` inside `#actions-content`.
 
-### `active_run_filters_fragment.html.j2`
-
-| Key | Type |
-|-----|------|
-| `active_run_filters` | dict or `None` (parsed cookie state) |
-| `cookies.ui_state_max_age` | int (cookie max-age seconds) |
-
-Renders the faceted filter panel (SPRT/SPSA/NumGames, STC/LTC, ST/SMP)
-above the Active runs table, wherever `run_table.html.j2` includes it: the
-Active panel on page 1 of a run list without a username. Server-side
-rendering of initial checkbox state eliminates the flash where all rows are
-briefly visible before JS reapplies the persisted filter.
-
 ### `contributors_content_fragment.html.j2`
 
 Same context as the content area of `contributors.html.j2`: `users`, `pages`,
@@ -1026,6 +1003,20 @@ submissions preserve the live table state.
 | Key | Type |
 |-----|------|
 | `users` | list of contributor row dicts |
+
+### `run_filters_fragment.html.j2`
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `panel_id`, `header` | string | The table the checkboxes are for |
+| `run_filters.groups` | dict | The checkboxes of each group: value to label |
+| `run_filters.hidden_values` | set of strings | The values of the clear checkboxes |
+| `run_filters.hidden_cookie`, `run_filters.panel_cookie` | string | The cookies that `static/js/run_filters.js` writes |
+| `run_filters.panel_hidden` | bool | Whether the checkboxes are out of view |
+| `cookies.ui_state_max_age` | int | The max-age of the cookies, in seconds |
+
+`run_table.html.j2` includes it above the Active and the Queued table, on page 1
+of `/tests`. See [Run filters](ui-reference.md#run-filters).
 
 ### `tests_run_tables_fragment.html.j2`
 

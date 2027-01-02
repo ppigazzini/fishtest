@@ -1,14 +1,21 @@
 # ruff: noqa: ANN201, ANN206, D100, D101, D102, E501, INP001, PT009
 """Test `/tests` and `/tests/user/{username}` UI route contracts."""
 
+import random
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 
 import test_support
 from ui_user_test_case import UiUserTestCase
+from valgebra import Validator
+from valgebra_jsonschema.sample import Sampler
 
+from fishtest import views
 from fishtest.http.settings import UI_STATE_COOKIE_MAX_AGE_SECONDS
+from fishtest.stats.gittins import is_simplification
 
 
 class TestTestsHomepage(UiUserTestCase):
@@ -148,83 +155,6 @@ class TestTestsHomepage(UiUserTestCase):
         )
         self.assertNotIn("<tbody", response.text)
 
-    def test_tests_homepage_live_run_tables_keeps_hidden_active_filtered_count_current(
-        self,
-    ):
-        now = datetime.now(UTC)
-        runs = {
-            "pending": [],
-            "active": [
-                {
-                    "_id": "run-sprt-stc-st",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-                {
-                    "_id": "run-spsa-ltc-smp",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "spsa-ltc-smp",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "60+0.6",
-                        "threads": 4,
-                        "spsa": {"iter": 1, "num_iter": 10},
-                        "num_games": 1000,
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 16,
-                    "workers": 4,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-            ],
-        }
-        aggregate_result = (runs, 0.0, 0, 0, 0, 0)
-
-        self.client.cookies.set("active_run_filters", "sprt,stc,st")
-        self.client.cookies.set("active_state", "Show")
-
-        with patch.object(
-            self.rundb,
-            "aggregate_unfinished_runs",
-            return_value=aggregate_result,
-        ):
-            response = self.client.get(
-                "/tests?live=run_tables",
-                headers={"HX-Request": "true", "HX-Request-Type": "partial"},
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('id="active-count"', response.text)
-        self.assertIn('id="active-tbody"', response.text)
-        self.assertIn("sprt-stc-st", response.text)
-        self.assertIn("spsa-ltc-smp", response.text)
-        self.assertIn("Active - 2 (1) tests", response.text)
-
     def test_a_run_without_workers_shows_its_itp_in_place_of_its_cores(self):
         self._create_run()
         self._create_run(approved=False)
@@ -294,269 +224,6 @@ class TestTestsHomepage(UiUserTestCase):
         )
         self.assertIn('hx-get="/tests?live=run_tables"', homepage.text)
 
-    def test_tests_homepage_active_filters_render_persisted_first_paint_state(self):
-        now = datetime.now(UTC)
-        runs = {
-            "pending": [],
-            "active": [
-                {
-                    "_id": "run-sprt-stc-st",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "info": "sprt run",
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-                {
-                    "_id": "run-spsa-ltc-smp",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "spsa-ltc-smp",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "60+0.6",
-                        "threads": 4,
-                        "spsa": {"iter": 1, "num_iter": 10},
-                        "num_games": 1000,
-                        "info": "spsa run",
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 16,
-                    "workers": 4,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-            ],
-        }
-        aggregate_result = (runs, 0.0, 0, 0, 0, 0)
-
-        self.client.cookies.set("active_run_filters", "sprt,stc,st")
-
-        with patch.object(
-            self.rundb,
-            "aggregate_unfinished_runs",
-            return_value=aggregate_result,
-        ):
-            homepage = self.client.get("/tests")
-
-        self.assertEqual(homepage.status_code, 200)
-        self.assertIn("Active - 2 (1) tests", homepage.text)
-        self.assertIn('id="active-run-filter-style"', homepage.text)
-        self.assertIn("display: none !important;", homepage.text)
-        self.assertIn("[data-test-type=&#34;spsa&#34;]", homepage.text)
-        self.assertIn("[data-time-control=&#34;ltc&#34;]", homepage.text)
-        self.assertIn('data-active-filter-index="0"', homepage.text)
-        self.assertIn('data-active-filter-index="1"', homepage.text)
-        self.assertNotIn("data-row-parity", homepage.text)
-        self.assertLess(
-            homepage.text.index('id="active-run-filter-style"'),
-            homepage.text.index(
-                'src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"'
-            ),
-        )
-        self.assertIn(
-            'id="active-filter-sprt" value="sprt"\n               data-dimension="test-type" checked',
-            homepage.text,
-        )
-        self.assertIn(
-            'id="active-filter-spsa" value="spsa"\n               data-dimension="test-type" >',
-            homepage.text,
-        )
-
-    def test_tests_homepage_active_filters_keep_parentheses_when_count_matches_total(
-        self,
-    ):
-        now = datetime.now(UTC)
-        runs = {
-            "pending": [],
-            "active": [
-                {
-                    "_id": "run-sprt-stc-st-1",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st-1",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-                {
-                    "_id": "run-sprt-stc-st-2",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st-2",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-            ],
-        }
-        aggregate_result = (runs, 0.0, 0, 0, 0, 0)
-
-        self.client.cookies.set("active_run_filters", "sprt,stc,st")
-
-        with patch.object(
-            self.rundb,
-            "aggregate_unfinished_runs",
-            return_value=aggregate_result,
-        ):
-            homepage = self.client.get("/tests")
-
-        self.assertEqual(homepage.status_code, 200)
-        self.assertIn("Active - 2 (2) tests", homepage.text)
-
-    def test_tests_homepage_active_filter_bar_visible_without_active_runs(self):
-        aggregate_result = ({"pending": [], "active": []}, 0.0, 0, 0, 0, 0)
-
-        self.client.cookies.set("active_run_filters", "sprt,stc,st")
-
-        with patch.object(
-            self.rundb,
-            "aggregate_unfinished_runs",
-            return_value=aggregate_result,
-        ):
-            homepage = self.client.get("/tests")
-
-        self.assertEqual(homepage.status_code, 200)
-        self.assertIn('id="active-run-filters"', homepage.text)
-        self.assertIn('id="active-filter-toggle"', homepage.text)
-        self.assertIn('id="active-filter-all"', homepage.text)
-        self.assertIn('id="active-filter-sprt"', homepage.text)
-        self.assertIn("No active tests", homepage.text)
-
-    def test_tests_homepage_live_run_tables_keeps_active_parentheses_when_count_matches_total(
-        self,
-    ):
-        now = datetime.now(UTC)
-        runs = {
-            "pending": [],
-            "active": [
-                {
-                    "_id": "run-sprt-stc-st-1",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st-1",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-                {
-                    "_id": "run-sprt-stc-st-2",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st-2",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-            ],
-        }
-        aggregate_result = (runs, 0.0, 0, 0, 0, 0)
-
-        self.client.cookies.set("active_run_filters", "sprt,stc,st")
-        self.client.cookies.set("active_state", "Show")
-
-        with patch.object(
-            self.rundb,
-            "aggregate_unfinished_runs",
-            return_value=aggregate_result,
-        ):
-            response = self.client.get(
-                "/tests?live=run_tables",
-                headers={"HX-Request": "true", "HX-Request-Type": "partial"},
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("Active - 2 (2) tests", response.text)
-
     def test_tests_user_page_uses_canonical_live_run_tables_url(self):
         self._create_run()
 
@@ -581,89 +248,6 @@ class TestTestsHomepage(UiUserTestCase):
             response.text,
         )
         self.assertNotIn("username=TestPeerUser", response.text)
-
-    def test_tests_homepage_active_filters_persist_none_selection(self):
-        now = datetime.now(UTC)
-        runs = {
-            "pending": [],
-            "active": [
-                {
-                    "_id": "run-sprt-stc-st",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "sprt-stc-st",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "10+0.1",
-                        "threads": 1,
-                        "sprt": {
-                            "llr": 0.0,
-                            "lower_bound": -2.94,
-                            "upper_bound": 2.94,
-                            "elo0": 0.0,
-                            "elo1": 2.0,
-                            "state": "",
-                        },
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 2,
-                    "workers": 1,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-                {
-                    "_id": "run-numgames-ltc-smp",
-                    "args": {
-                        "username": self.username,
-                        "base_tag": "master",
-                        "new_tag": "numgames-ltc-smp",
-                        "resolved_base": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "resolved_new": "347d613b0e2c47f90cbf1c5a5affe97303f1ac3d",
-                        "tc": "60+0.6",
-                        "threads": 2,
-                        "num_games": 1000,
-                        "tests_repo": self.tests_repo,
-                    },
-                    "start_time": now,
-                    "finished": False,
-                    "cores": 8,
-                    "workers": 2,
-                    "results": {"wins": 0, "losses": 0, "draws": 0},
-                },
-            ],
-        }
-        aggregate_result = (runs, 0.0, 0, 0, 0, 0)
-
-        self.client.cookies.set("active_run_filters", "none")
-
-        with patch.object(
-            self.rundb,
-            "aggregate_unfinished_runs",
-            return_value=aggregate_result,
-        ):
-            homepage = self.client.get("/tests")
-
-        self.assertEqual(homepage.status_code, 200)
-        self.assertIn("Active - 2 (0) tests", homepage.text)
-        self.assertIn('id="active-run-filter-style"', homepage.text)
-        self.assertIn("display: none !important;", homepage.text)
-        self.assertIn("[data-test-type=&#34;sprt&#34;]", homepage.text)
-        self.assertIn("[data-test-type=&#34;numgames&#34;]", homepage.text)
-        self.assertIn('data-active-filter-index="0"', homepage.text)
-        self.assertIn('data-active-filter-index="1"', homepage.text)
-        self.assertNotIn("data-row-parity", homepage.text)
-        self.assertLess(
-            homepage.text.index('id="active-run-filter-style"'),
-            homepage.text.index(
-                'src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"'
-            ),
-        )
-        self.assertIn(
-            'id="active-filter-sprt" value="sprt"\n               data-dimension="test-type" >',
-            homepage.text,
-        )
 
     def test_tests_user_hx_filter_fragment_keeps_notification_and_toggle_hooks(self):
         self._create_run()
@@ -831,3 +415,237 @@ class TestTestsHomepage(UiUserTestCase):
                 self.assertNotIn('addEventListener("htmx:after:swap"', source)
                 if name not in {"notifications.js", "tests_homepage.js"}:
                     self.assertIn("onHtmxSwap(", source)
+
+
+# A run with any arguments the filters read, and the values it has.
+_RUN = {
+    "type": "object",
+    "properties": {
+        "kind": {"enum": ["sprt", "spsa", "numgames"]},
+        "base": {"type": "number", "minimum": 0.01, "maximum": 1000},
+        "increment": {"type": "number", "minimum": 0, "maximum": 10},
+        "threads": {"type": "integer", "minimum": 1, "maximum": 256},
+        "elo0": {"type": "number", "minimum": -10, "maximum": 10},
+        "elo1": {"type": "number", "minimum": -10, "maximum": 10},
+        "priority": {"type": "integer", "minimum": -100, "maximum": 100},
+    },
+}
+_RUN["required"] = list(_RUN["properties"])
+_TC = Literal["stc", "ltc", "vltc"]
+_THREADS = Literal["st", "smp"]
+_PRIO = Literal["prio-negative", "prio-zero", "prio-positive"]
+_FILTER_VALUES = Validator(
+    tuple[Literal["sprt"], Literal["gain", "simply"], _TC, _THREADS, _PRIO]
+    | tuple[Literal["spsa", "numgames"], _TC, _THREADS, _PRIO],
+)
+
+
+class TestRunFilters(UiUserTestCase):
+    """The filters of the Active and the Queued tables."""
+
+    username = "TestRunFiltersUser"
+    # The runs of a table, in its order, and the values of each.
+    RUNS = (
+        ("10+0.1", 1, 1, (0.0, 2.0), "sprt gain stc st prio-positive"),
+        ("10+0.1", 1, 0, (-1.75, 0.25), "sprt simply stc st prio-zero"),
+        ("5+0.05", 8, 0, (0.0, 2.0), "sprt gain stc smp prio-zero"),
+        ("60+0.6", 1, 0, (0.5, 2.5), "sprt gain ltc st prio-zero"),
+        ("60+0.6", 1, 0, (-1.75, 0.25), "sprt simply ltc st prio-zero"),
+        ("20+0.2", 8, 0, (-1.75, 0.25), "sprt simply ltc smp prio-zero"),
+        ("180+1.8", 1, 0, "spsa", "spsa vltc st prio-zero"),
+        ("60+0.6", 8, -1, None, "numgames vltc smp prio-negative"),
+        ("10+0.1", 2, -10, (-1.0, 1.0), "sprt gain stc smp prio-negative"),
+    )
+    PANELS = (("active", "Active"), ("paused", "Queued"))
+
+    def setUp(self):
+        super().setUp()
+        test_support.authenticate_client(self.client, username=self.username)
+
+    def _runs(self, workers):
+        runs = []
+        for i, (tc, threads, priority, test, _) in enumerate(self.RUNS):
+            args = {"tc": tc, "threads": threads, "username": self.username}
+            args["priority"] = priority
+            args |= {"new_tag": f"branch-{i}", "tests_repo": self.tests_repo}
+            args |= dict.fromkeys(("resolved_base", "resolved_new"), "0" * 40)
+            args |= {"base_tag": "master", "num_games": 1000}
+            if test == "spsa":
+                args["spsa"] = {"iter": 1, "num_iter": 10}
+            elif test:
+                bounds = {"elo0": test[0], "elo1": test[1], "llr": 0.0}
+                limits = {"lower_bound": -2.94, "upper_bound": 2.94, "state": ""}
+                args["sprt"] = bounds | limits
+            runs.append(
+                {
+                    "_id": f"{workers}-{i}",
+                    "args": args,
+                    "start_time": datetime.now(UTC),
+                    "finished": False,
+                    "approved": True,
+                    "cores": 8 * workers,
+                    "workers": workers,
+                    "results": {"wins": 0, "losses": 0, "draws": 0},
+                },
+            )
+        return runs
+
+    def _tables(self, *, empty=False, path="/tests"):
+        """Return the page and the answer of its poll."""
+        runs = {"pending": self._runs(0), "active": self._runs(1)}
+        if empty:
+            runs = {"pending": [], "active": []}
+        with patch.object(
+            self.rundb,
+            "aggregate_unfinished_runs",
+            return_value=(runs, 0.0, 0, 0, 0, 0),
+        ):
+            page = self.client.get(path)
+            poll = self.client.get(
+                f"{path}?live=run_tables",
+                headers={"HX-Request": "true", "HX-Request-Type": "partial"},
+            )
+        self.assertEqual((page.status_code, poll.status_code), (200, 200))
+        return page.text, poll.text
+
+    def _rows(self, text, panel):
+        """Return the values of each row of a table, and whether it is hidden."""
+        body = re.search(rf'id="{panel}-tbody".*?</(tbody|template)>', text, re.DOTALL)
+        rows = re.findall(
+            r'<tr id="run-[^"]+" data-filter-values="([^"]+)"( hidden)?>',
+            body.group(0),
+        )
+        return [(values, bool(hidden)) for values, hidden in rows]
+
+    def test_the_values_of_a_run(self):
+        # A value is in one group only.
+        groups = views._RUN_FILTER_GROUPS
+        self.assertEqual(len(views._RUN_FILTER_VALUES), sum(map(len, groups.values())))
+        self.assertEqual(
+            [" ".join(views._run_filter_values(run)) for run in self._runs(0)],
+            [values for *_, values in self.RUNS],
+        )
+        for drawn in Sampler(_RUN, random.Random(1)).draw(_RUN, 500):  # noqa: S311
+            with self.subTest(drawn=drawn):
+                tc = f"{drawn['base']:.2f}+{drawn['increment']:.2f}"
+                args = {key: drawn[key] for key in ("threads", "priority")}
+                args["tc"] = tc
+                if drawn["kind"] == "sprt":
+                    args["sprt"] = {key: drawn[key] for key in ("elo0", "elo1")}
+                elif drawn["kind"] == "spsa":
+                    args["spsa"] = {}
+                values = views._run_filter_values({"args": args})
+                _FILTER_VALUES.validate(values)
+                self.assertEqual(values[0], drawn["kind"])
+                if sprt := args.get("sprt"):
+                    simplification = is_simplification("STC", sprt)
+                    self.assertEqual("simply" in values, simplification)
+                self.assertLessEqual(set(values), views._RUN_FILTER_VALUES)
+
+    def test_the_tc_and_the_threads_are_the_test_types_of_the_form(self):
+        form = Path(views.__file__).with_name("templates") / "tests_run.html.j2"
+        types = re.findall(
+            r'"name": "(V?[SL]TC)( SMP)?",\s+"tc": "([^"]+)".*?"threads": (\d+)',
+            form.read_text(encoding="utf-8"),
+            re.DOTALL,
+        )
+        self.assertEqual(len(types), 6)
+        for name, smp, tc, threads in types:
+            with self.subTest(name=name + smp):
+                args = {"tc": tc, "threads": int(threads), "priority": 0}
+                want = ("numgames", name.lower(), "smp" if smp else "st", "prio-zero")
+                self.assertEqual(views._run_filter_values({"args": args}), want)
+
+    def test_a_ratio_on_the_border_of_the_form_has_one_class(self):
+        # Ratios of 4 in the reals, and a little above it as a float
+        for tc, threads in (("8+0.08", 5), ("4+0.04", 10), ("2+0.02", 20)):
+            args = {"tc": tc, "threads": threads, "priority": 0}
+            self.assertIn("stc", views._run_filter_values({"args": args}))
+
+    def test_a_table_hides_the_runs_with_an_unchecked_value(self):
+        values = [values for *_, values in self.RUNS]
+        for cookie, shown in (
+            ("", 9),
+            ("spsa", 8),
+            ("gain", 5),
+            ("simply,spsa,numgames", 4),
+            # The STC SMP is an STC with more threads.
+            ("st,ltc,vltc", 2),
+            ("prio-zero", 3),
+            ("prio-negative,prio-positive", 6),
+            ("sprt,spsa,numgames", 0),
+            # A value no run has, and one that is not a checkbox.
+            (",<b>,all", 9),
+        ):
+            hidden = views._RUN_FILTER_VALUES & set(cookie.split(","))
+            want = [(v, not hidden.isdisjoint(v.split())) for v in values]
+            self.assertEqual(sum(not is_hidden for _, is_hidden in want), shown)
+            for panel, heading in self.PANELS:
+                with self.subTest(cookie=cookie, panel=panel):
+                    self.client.cookies.clear()
+                    test_support.authenticate_client(
+                        self.client, username=self.username
+                    )
+                    self.client.cookies.set(f"{panel}_hidden_runs", cookie)
+                    count = f"9 ({shown})" if hidden else "9"
+                    page, poll = self._tables()
+                    for text in (page, poll):
+                        # The rows stay in the order of the table.
+                        self.assertEqual(self._rows(text, panel), want)
+                        self.assertIn(f">{heading} - {count} tests</span>", text)
+                        # The other table has a cookie of its own.
+                        other = "paused" if panel == "active" else "active"
+                        rows = self._rows(text, other)
+                        self.assertEqual(rows, [(v, False) for v in values])
+                    for value in views._RUN_FILTER_VALUES:
+                        box = re.search(
+                            rf'id="{panel}-filter-{value}"[^>]*>', page
+                        ).group(0)
+                        self.assertEqual(" checked" in box, value not in hidden)
+                    box = re.search(rf'id="{panel}-filter-all"[^>]*>', page).group(0)
+                    self.assertEqual(" checked" in box, not hidden)
+
+    def test_the_filters_are_on_the_homepage_with_or_without_runs(self):
+        for empty in (False, True):
+            page, _ = self._tables(empty=empty)
+            for panel, _ in self.PANELS:
+                self.assertIn(f'id="{panel}-filter-gain"', page)
+        self.assertNotIn('id="pending-filter-', page)
+        page, poll = self._tables(path=f"/tests/user/{self.username}")
+        for text in (page, poll):
+            self.assertNotIn("-filter-gain", text)
+            self.assertNotIn("data-filter-values", text)
+
+    def test_the_script_gets_the_tables_and_the_cookies(self):
+        page, _ = self._tables()
+        self.assertRegex(
+            page, r'<script src="/static/js/run_filters\.js[^"]*"></script>'
+        )
+        blocks = re.findall(r'<div class="run-filters mb-2"([^>]*)>', page)
+        found = [dict(re.findall(r'data-([a-z-]+)="([^"]*)"', b)) for b in blocks]
+        want = [
+            {
+                "panel": panel,
+                "heading": heading,
+                "hidden-cookie": f"{panel}_hidden_runs",
+                "panel-cookie": f"{panel}_run_filters_panel",
+                "cookie-max-age": str(UI_STATE_COOKIE_MAX_AGE_SECONDS),
+            }
+            for panel, heading in self.PANELS
+        ]
+        self.assertCountEqual(found, want)
+        for panel, _ in self.PANELS:
+            for target in ("tbody", "count"):
+                self.assertEqual(page.count(f'id="{panel}-{target}"'), 1)
+
+    def test_the_checkboxes_stay_out_of_view(self):
+        self.client.cookies.set("paused_run_filters_panel", "hidden")
+        page, _ = self._tables()
+        self.assertRegex(page, r'id="paused-filters-panel"\s+class="[a-z-]+" hidden>')
+        self.assertRegex(page, r'id="active-filters-panel"\s+class="[a-z-]+">')
+        self.assertEqual(
+            page.count(
+                'aria-expanded="false"\n          aria-controls="paused-filters-panel"'
+            ),
+            1,
+        )

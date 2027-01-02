@@ -205,7 +205,8 @@ option.grayedoutoption {
 }
 
 .table-striped tbody > tr:nth-child(odd) > td,
-.table-striped tbody > tr:nth-child(odd) > th {
+.table-striped tbody > tr:nth-child(odd) > th,
+.run-table > tbody > tr:nth-child(odd of :not([hidden])) > td {
   background-color: var(--bg-dark-2);
   color: var(--color-dark-1);
 }
@@ -233,7 +234,8 @@ div#tasks thead {
 }
 
 @media (max-width: 575.98px) {
-  .table-striped > tbody > tr:nth-of-type(odd) {
+  .table-striped > tbody > tr:nth-of-type(odd),
+  .run-table > tbody > tr:nth-child(odd of :not([hidden])) {
     background-color: var(--bg-dark-2);
   }
 }

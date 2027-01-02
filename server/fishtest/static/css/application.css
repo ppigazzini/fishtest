@@ -86,9 +86,15 @@ button.notifications:focus-visible {
     display: block;
   }
 
-  .run-table > tbody > tr:nth-of-type(odd) {
+  .run-table > tbody > tr:nth-child(odd of :not([hidden])) {
     background-color: var(--bs-table-striped-bg);
   }
+}
+
+/* The stripes of .table-striped, over the rows that the run filters show. */
+.run-table > tbody > tr:nth-child(odd of :not([hidden])) > * {
+  --bs-table-color-type: var(--bs-table-striped-color);
+  --bs-table-bg-type: var(--bs-table-striped-bg);
 }
 
 @media (min-width: 576px) {
@@ -1016,126 +1022,62 @@ input[type="checkbox"],
   cursor: pointer;
 }
 
-/* Active run filters.
-   Mobile uses an explicit per-row grid so the ellipsis, All, labels,
-   and checkbox columns align consistently without relying on display:contents. */
-#active-run-filters {
-  --active-filter-label-width: 3.35rem;
-  --active-filter-col-1-width: 3.5rem;
-  --active-filter-col-2-width: 3.75rem;
-  --active-filter-col-3-width: 6.75rem;
+/* Run filters: the groups are side by side, and one below the other on a phone. */
+.run-filters {
   display: flex;
-  align-items: center;
+  align-items: start;
   gap: 0.5rem 1rem;
 }
 
-.active-filter-panel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-
-.active-filter-row,
-.active-filter-row-all {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-
-.active-filter-toggle {
+.run-filters-toggle {
   border: 0;
   background: transparent;
   color: inherit;
   padding: 0;
   margin-left: 0.25rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1rem;
-  line-height: 1;
-  min-height: calc(1rem * 1.5);
-  align-self: center;
+  line-height: 1.5;
 }
 
-.active-filter-toggle:hover,
-.active-filter-toggle:focus-visible {
+.run-filters-toggle:hover,
+.run-filters-toggle:focus-visible {
   color: var(--bs-secondary-color);
 }
 
-.active-filter-panel[hidden] {
-  display: none;
+.run-filters-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.run-filters-group,
+.run-filters-boxes {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.run-filters .form-check-label {
+  white-space: nowrap;
 }
 
 @media (max-width: 575.98px) {
-  #active-run-filters {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    column-gap: 0.4rem;
-    align-items: start;
+  .run-filters-panel {
+    flex: 1;
+    flex-direction: column;
   }
 
-  .active-filter-toggle {
-    grid-column: 1;
-    grid-row: 1;
-    align-self: start;
-    justify-self: start;
+  .run-filters-group {
+    display: grid;
+    grid-template-columns: 3.35rem minmax(0, 1fr);
   }
 
-  .active-filter-panel {
-    display: grid;
+  /* The checkboxes of the groups are in columns. */
+  .run-filters-boxes {
     grid-column: 2;
-    grid-row: 1;
-    align-self: start;
-    justify-self: start;
-    min-width: 0;
-    row-gap: 0.5rem;
+    flex-wrap: wrap;
   }
 
-  .active-filter-row,
-  .active-filter-row-all {
-    display: grid;
-    grid-template-columns:
-      var(--active-filter-label-width)
-      var(--active-filter-col-1-width)
-      var(--active-filter-col-2-width)
-      minmax(0, var(--active-filter-col-3-width));
-    column-gap: 0.5rem;
-    row-gap: 0.25rem;
-    align-items: center;
-  }
-
-  .active-filter-label-spacer,
-  .active-filter-row > small {
-    grid-column: 1;
-    margin: 0;
-  }
-
-  .active-filter-row-all > .active-filter-all-check,
-  .active-filter-row > .form-check:nth-of-type(1) {
-    grid-column: 2;
-    min-width: var(--active-filter-col-1-width);
-  }
-
-  .active-filter-row > .form-check:nth-of-type(2) {
-    grid-column: 3;
-    min-width: var(--active-filter-col-2-width);
-  }
-
-  .active-filter-row > .form-check:nth-of-type(3) {
-    grid-column: 4;
-    min-width: 0;
-  }
-
-  .active-filter-row > .form-check,
-  .active-filter-row-all > .active-filter-all-check {
-    margin-right: 0;
-    width: 100%;
-  }
-
-  .active-filter-row > .form-check .form-check-label,
-  .active-filter-row-all > .active-filter-all-check .form-check-label {
-    white-space: nowrap;
+  .run-filters-boxes > .form-check {
+    min-width: 4.5rem;
   }
 }

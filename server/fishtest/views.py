@@ -93,7 +93,8 @@ from fishtest.http.template_helpers import (
 )
 from fishtest.http.template_renderer import render_template_to_response
 from fishtest.http.ui_cookies import (
-    ACTIVE_RUN_FILTERS_COOKIE_NAME,
+    ACTIVE_HIDDEN_RUNS_COOKIE_NAME,
+    ACTIVE_RUN_FILTERS_PANEL_COOKIE_NAME,
     LOGIN_REMEMBER_ME_COOKIE_NAME,
     MACHINES_MY_WORKERS_COOKIE_NAME,
     MACHINES_ORDER_COOKIE_NAME,
@@ -102,6 +103,8 @@ from fishtest.http.ui_cookies import (
     MACHINES_SORT_COOKIE_NAME,
     MACHINES_STATE_COOKIE_NAME,
     MASTER_ONLY_COOKIE_NAME,
+    PAUSED_HIDDEN_RUNS_COOKIE_NAME,
+    PAUSED_RUN_FILTERS_PANEL_COOKIE_NAME,
     SPSA_PERCENTAGE_COOKIE_NAME,
     TASKS_ORDER_COOKIE_NAME,
     TASKS_QUERY_COOKIE_NAME,
@@ -206,7 +209,6 @@ DEFAULT_RECAPTCHA_SITE_KEY = "6LePs8YUAAAAABMmqHZVyVjxat95Z1c_uHrkugZM"
 router = APIRouter(tags=["ui"])
 logger = logging.getLogger(__name__)
 
-_LTC_TC_RATIO_THRESHOLD = 4
 _WORKER_NAME_PARTS = 3
 _THROUGHPUT_NORMAL_LIMIT = 100
 _MIN_BOOK_EXITS = 100_000
@@ -214,15 +216,25 @@ _RUN_AGE_GITHUB_API_MAX_DAYS = 30
 _LOGIN_REMEMBER_ME_TRUE_VALUES = frozenset({"1", "true", "on", "yes"})
 _LOGIN_REMEMBER_ME_FALSE_VALUES = frozenset({"0", "false", "off", "no"})
 
-_ACTIVE_RUN_FILTER_VALUES = {
-    "test-type": ("sprt", "spsa", "numgames"),
-    "time-control": ("stc", "ltc"),
-    "threads": ("st", "smp"),
+# The checkboxes of the run filters, by group. A run has one value of each group, but
+# none of the bounds if it is not an SPRT.
+_RUN_FILTER_GROUPS = {
+    "Type": {"sprt": "SPRT", "spsa": "SPSA", "numgames": "Games"},
+    "Bounds": {"gain": "Gain", "simply": "NoGain"},
+    "TC": {"stc": "STC", "ltc": "LTC", "vltc": "VLTC"},
+    "Threads": {"st": "ST", "smp": "SMP"},
+    "Prio": {"prio-negative": "<0", "prio-zero": "=0", "prio-positive": ">0"},
 }
-_ACTIVE_RUN_FILTER_DIMENSION_BY_VALUE = {
-    value: dimension
-    for dimension, values in _ACTIVE_RUN_FILTER_VALUES.items()
-    for value in values
+# The highest TC ratio of an STC and of an LTC. The tests of the new-test form have 1 and
+# 4 for the STC, 6 and 16 for the LTC, 18 and 48 for the VLTC, with one thread and SMP.
+_STC_MAX_TC_RATIO = 5
+_LTC_MAX_TC_RATIO = 17
+_RUN_FILTER_VALUES = frozenset().union(*_RUN_FILTER_GROUPS.values())
+# The tables with run filters, and the cookies of each: the values that the user hides,
+# and whether the checkboxes are out of view.
+_RUN_FILTER_COOKIES = {
+    "active": (ACTIVE_HIDDEN_RUNS_COOKIE_NAME, ACTIVE_RUN_FILTERS_PANEL_COOKIE_NAME),
+    "paused": (PAUSED_HIDDEN_RUNS_COOKIE_NAME, PAUSED_RUN_FILTERS_PANEL_COOKIE_NAME),
 }
 
 type _RunTableRow = dict[str, str | list[dict[object, object]] | bool]
@@ -233,13 +245,19 @@ type _RunArg = tuple[str, _RunArgValue, str]
 type _RouteMethods = str | tuple[str, ...] | list[str]
 
 
-class _ActiveRunFilterContext(TypedDict):
-    all_enabled: bool
+class _RunFilters(TypedDict):
+    groups: dict[str, dict[str, str]]
+    hidden_values: frozenset[str]
+    hidden_cookie: str
+    panel_cookie: str
+    panel_hidden: bool
+
+
+class _RunTable(TypedDict):
+    heading: str
+    rows: _RunTableRows
     count_text: str
-    enabled_by_dim: dict[str, tuple[str, ...]]
-    hidden_selectors: list[str]
-    style_text: str
-    ordered_runs: list[dict]
+    filters: _RunFilters | None
 
 
 class _BatchPanel(TypedDict):
@@ -261,134 +279,84 @@ class _BatchStats(TypedDict):
     games_per_minute: int
 
 
-def _classify_active_run_filters(run: dict) -> dict[str, str]:
-    args = run.get("args", {})
-    is_spsa = "spsa" in args
-    is_sprt = "sprt" in args and not is_spsa
-    test_type = "spsa" if is_spsa else ("sprt" if is_sprt else "numgames")
-    time_control = (
-        "ltc"
-        if get_tc_ratio(args.get("tc", "10+0.1"), args.get("threads", 1))
-        > _LTC_TC_RATIO_THRESHOLD
-        else "stc"
-    )
-    try:
-        threads = int(args.get("threads", 1))
-    except TypeError, ValueError:
-        threads = 1
-    thread_group = "smp" if threads > 1 else "st"
-    return {
-        "test-type": test_type,
-        "time-control": time_control,
-        "threads": thread_group,
-    }
-
-
-def _default_active_run_filter_state() -> dict[str, set[str]]:
-    return {
-        dimension: set(values)
-        for dimension, values in _ACTIVE_RUN_FILTER_VALUES.items()
-    }
-
-
-def _parse_active_run_filter_cookie(raw: str) -> dict[str, set[str]]:
-    raw = raw.strip()
-    if not raw:
-        return _default_active_run_filter_state()
-    if raw == "none":
-        return {dimension: set() for dimension in _ACTIVE_RUN_FILTER_VALUES}
-
-    parsed = {dimension: set() for dimension in _ACTIVE_RUN_FILTER_VALUES}
-    saw_valid_value = False
-    for token in raw.split(","):
-        value = token.strip()
-        dimension = _ACTIVE_RUN_FILTER_DIMENSION_BY_VALUE.get(value)
-        if dimension is None:
-            continue
-        parsed[dimension].add(value)
-        saw_valid_value = True
-
-    return parsed if saw_valid_value else _default_active_run_filter_state()
-
-
-def _active_run_matches_enabled_filters(
-    run: dict,
-    enabled_by_dim: dict[str, set[str]],
-) -> bool:
-    classifications = _classify_active_run_filters(run)
-    return all(
-        classifications[dimension] in enabled_by_dim[dimension]
-        for dimension in _ACTIVE_RUN_FILTER_VALUES
-    )
-
-
-def _order_active_runs_for_filters(
-    active_runs: list[dict],
-    enabled_by_dim: dict[str, set[str]],
-) -> tuple[list[dict], int]:
-    visible_runs: list[dict] = []
-    hidden_runs: list[dict] = []
-
-    for index, run in enumerate(active_runs):
-        run_copy = dict(run)
-        run_copy["_active_filter_index"] = index
-        if _active_run_matches_enabled_filters(run_copy, enabled_by_dim):
-            visible_runs.append(run_copy)
-        else:
-            hidden_runs.append(run_copy)
-
-    return visible_runs + hidden_runs, len(visible_runs)
-
-
-def _build_active_run_filter_context(
-    request: _ViewContext,
-    active_runs: list[dict],
-) -> _ActiveRunFilterContext:
-    enabled_by_dim = _parse_active_run_filter_cookie(
-        read_cookie_text(request, ACTIVE_RUN_FILTERS_COOKIE_NAME),
-    )
-    hidden_selectors: list[str] = []
-    style_text = ""
-    ordered_runs, visible_count = _order_active_runs_for_filters(
-        active_runs,
-        enabled_by_dim,
-    )
-
-    all_enabled = True
-    for dimension, values in _ACTIVE_RUN_FILTER_VALUES.items():
-        enabled_values = enabled_by_dim[dimension]
-        if len(enabled_values) < len(values):
-            all_enabled = False
-        hidden_selectors.extend(
-            f'#active-tbody tr[data-{dimension}="{value}"]'
-            for value in values
-            if value not in enabled_values
+def _run_filter_values(run: dict) -> tuple[str, ...]:
+    """Return the value of the run in each group of the run filters."""
+    args = run["args"]
+    tc_ratio = get_tc_ratio(args["tc"], args["threads"])
+    if tc_ratio <= _STC_MAX_TC_RATIO:
+        tc = "stc"
+    else:
+        tc = "ltc" if tc_ratio <= _LTC_MAX_TC_RATIO else "vltc"
+    threads = "smp" if int(args["threads"]) > 1 else "st"
+    if args["priority"] < 0:
+        prio = "prio-negative"
+    else:
+        prio = "prio-positive" if args["priority"] else "prio-zero"
+    values = (tc, threads, prio)
+    if sprt := args.get("sprt"):
+        return (
+            "sprt",
+            "simply" if sprt["elo0"] + sprt["elo1"] < 0 else "gain",
+            *values,
         )
+    return ("spsa" if "spsa" in args else "numgames", *values)
 
-    if hidden_selectors:
-        hidden_rows = ",\n".join(hidden_selectors)
-        style_text = f"{hidden_rows} {{ display: none !important; }}"
 
-    total_count = len(active_runs)
-    count_text = (
-        f"Active - {total_count} tests"
-        if all_enabled
-        else f"Active - {total_count} ({visible_count}) tests"
-    )
-
+def _apply_run_filters(
+    request: _ViewContext,
+    panel: str,
+    runs: list[dict],
+    rows: _RunTableRows,
+) -> _RunFilters:
+    """Hide the rows with a value that the user does not want to see."""
+    hidden_cookie, panel_cookie = _RUN_FILTER_COOKIES[panel]
+    saved = read_cookie_text(request, hidden_cookie)
+    hidden_values = _RUN_FILTER_VALUES.intersection(saved.split(","))
+    for run, row in zip(runs, rows, strict=True):
+        values = _run_filter_values(run)
+        row["filter_values"] = " ".join(values)
+        row["hidden"] = not hidden_values.isdisjoint(values)
     return {
-        "all_enabled": all_enabled,
-        "count_text": count_text,
-        "enabled_by_dim": {
-            dimension: tuple(
-                value for value in values if value in enabled_by_dim[dimension]
-            )
-            for dimension, values in _ACTIVE_RUN_FILTER_VALUES.items()
-        },
-        "hidden_selectors": hidden_selectors,
-        "style_text": style_text,
-        "ordered_runs": ordered_runs,
+        "groups": _RUN_FILTER_GROUPS,
+        "hidden_values": hidden_values,
+        "hidden_cookie": hidden_cookie,
+        "panel_cookie": panel_cookie,
+        "panel_hidden": read_cookie_text(request, panel_cookie) == "hidden",
     }
+
+
+def _build_unfinished_run_tables(
+    request: _ViewContext,
+    runs: dict[str, list[dict]],
+    *,
+    username: str,
+    allow_github_api_calls: bool,
+) -> dict[str, _RunTable]:
+    """Return the tables of the unfinished runs, by the name of their panel."""
+    pending = runs["pending"]
+    runs_by_panel = {
+        "pending": ("Pending approval", [r for r in pending if not r.get("approved")]),
+        "paused": ("Queued", [r for r in pending if r.get("approved")]),
+        "active": ("Active", runs["active"]),
+    }
+    tables: dict[str, _RunTable] = {}
+    for panel, (heading, panel_runs) in runs_by_panel.items():
+        rows = build_run_table_rows(
+            panel_runs,
+            allow_github_api_calls=allow_github_api_calls,
+        )
+        filters, count = None, str(len(rows))
+        if panel in _RUN_FILTER_COOKIES and not username:
+            filters = _apply_run_filters(request, panel, panel_runs, rows)
+            if filters["hidden_values"]:
+                count += f" ({sum(not row['hidden'] for row in rows)})"
+        tables[panel] = {
+            "heading": heading,
+            "rows": rows,
+            "count_text": f"{heading} - {count} tests",
+            "filters": filters,
+        }
+    return tables
 
 
 class _TestsRunTablesFragmentContext(TypedDict, total=False):
@@ -2542,20 +2510,6 @@ def _build_run_tables_context(  # noqa: PLR0913
     page_idx: int,
     username: str = "",
 ) -> dict[str, Any]:
-    runs = runs or {"pending": [], "active": []}
-    pending_runs = [r for r in runs.get("pending", []) if not r.get("approved")]
-    paused_runs = [r for r in runs.get("pending", []) if r.get("approved")]
-    active_runs = list(runs.get("active", []))
-    active_run_filters = (
-        _build_active_run_filter_context(request, active_runs)
-        if page_idx == 0 and not username
-        else None
-    )
-    active_runs_for_display = (
-        active_run_filters["ordered_runs"]
-        if active_run_filters is not None
-        else active_runs
-    )
     prefix = run_tables_prefix(username)
     toggle_names = [prefix + "finished"]
     if page_idx == 0:
@@ -2573,28 +2527,16 @@ def _build_run_tables_context(  # noqa: PLR0913
     )
 
     return {
-        "pending_approval_runs": build_run_table_rows(
-            pending_runs,
-            allow_github_api_calls=False,
-        ),
-        "paused_runs": build_run_table_rows(
-            paused_runs,
+        "unfinished_run_tables": _build_unfinished_run_tables(
+            request,
+            runs or {"pending": [], "active": []},
+            username=username,
             allow_github_api_calls=False,
         ),
         "failed_runs": build_run_table_rows(
             failed_runs,
             allow_github_api_calls=False,
         ),
-        "active_runs": build_run_table_rows(
-            active_runs_for_display,
-            allow_github_api_calls=False,
-        ),
-        "active_count_text": (
-            active_run_filters["count_text"]
-            if active_run_filters is not None
-            else f"Active - {len(active_runs)} tests"
-        ),
-        "active_run_filters": active_run_filters,
         "finished_runs": build_run_table_rows(
             finished_runs,
             allow_github_api_calls=False,
@@ -3238,20 +3180,13 @@ def _build_tests_run_tables_fragment_context(
         machines_count,
     ) = request.rundb.aggregate_unfinished_runs(username=username or None)
 
-    pending_all = list(runs.get("pending", []))
-    active_runs = list(runs.get("active", []))
-    pending_runs = [r for r in pending_all if not r.get("approved")]
-    paused_runs = [r for r in pending_all if r.get("approved")]
-    active_run_filters = (
-        _build_active_run_filter_context(request, active_runs) if not username else None
-    )
-    active_runs_for_display = (
-        active_run_filters["ordered_runs"]
-        if active_run_filters is not None
-        else active_runs
-    )
-
     allow_github_api_calls = request.has_permission("approve_run")
+    tables = _build_unfinished_run_tables(
+        request,
+        runs,
+        username=username,
+        allow_github_api_calls=allow_github_api_calls,
+    )
 
     finished_context = get_paginated_finished_runs(request, username=username)
     if isinstance(finished_context, RedirectResponse):
@@ -3262,19 +3197,13 @@ def _build_tests_run_tables_fragment_context(
     panels: list[_BatchPanel] = [
         {
             "tbody_id": "pending-tbody",
-            "rows": build_run_table_rows(
-                pending_runs,
-                allow_github_api_calls=allow_github_api_calls,
-            ),
+            "rows": tables["pending"]["rows"],
             "show_delete": True,
             "empty_text": "No tests pending approval",
         },
         {
             "tbody_id": "paused-tbody",
-            "rows": build_run_table_rows(
-                paused_runs,
-                allow_github_api_calls=allow_github_api_calls,
-            ),
+            "rows": tables["paused"]["rows"],
             "show_delete": True,
             "empty_text": "No queued tests",
         },
@@ -3289,10 +3218,7 @@ def _build_tests_run_tables_fragment_context(
         },
         {
             "tbody_id": "active-tbody",
-            "rows": build_run_table_rows(
-                active_runs_for_display,
-                allow_github_api_calls=allow_github_api_calls,
-            ),
+            "rows": tables["active"]["rows"],
             "show_delete": False,
             "empty_text": "No active tests",
         },
@@ -3308,22 +3234,10 @@ def _build_tests_run_tables_fragment_context(
     ]
 
     count_updates: list[_CountUpdate] = [
-        {
-            "id": "pending-count",
-            "text": f"Pending approval - {len(pending_runs)} tests",
-        },
-        {
-            "id": "paused-count",
-            "text": f"Queued - {len(paused_runs)} tests",
-        },
-        {
-            "id": "active-count",
-            "text": (
-                active_run_filters["count_text"]
-                if active_run_filters is not None
-                else f"Active - {len(active_runs)} tests"
-            ),
-        },
+        *(
+            _CountUpdate(id=f"{panel}-count", text=table["count_text"])
+            for panel, table in tables.items()
+        ),
         {
             "id": "failed-count",
             "text": f"Failed - {len(failed_runs)} tests",
@@ -3334,7 +3248,7 @@ def _build_tests_run_tables_fragment_context(
         },
     ]
 
-    stop_polling = not (pending_runs or paused_runs or active_runs)
+    stop_polling = not any(table["rows"] for table in tables.values())
 
     machine_filters = _machine_filter_state(
         request.cookies,

@@ -11,9 +11,10 @@ from ui_user_test_case import UiUserTestCase
 
 from fishtest.http.settings import ANONYMOUS_LIST_TTL_S, CONTRIBUTORS_PAGE_SIZE
 from fishtest.http.ui_cookies import (
-    ACTIVE_RUN_FILTERS_COOKIE_NAME,
+    ACTIVE_HIDDEN_RUNS_COOKIE_NAME,
     HOST_ONLY_COOKIE_PREFIX,
     MASTER_ONLY_COOKIE_NAME,
+    PAUSED_HIDDEN_RUNS_COOKIE_NAME,
     THEME_COOKIE_NAME,
 )
 from fishtest.lru_cache import LRUCache
@@ -315,12 +316,13 @@ class TestVisitorState(_AnonymousListTestCase):
             [False, True],
         )
 
-    def test_active_run_filter_cookie_applies_to_the_shared_runs(self):
+    def test_run_filter_cookie_applies_to_the_shared_runs(self):
+        row = f'<tr id="run-{self._create_run()}" data-filter-values="numgames stc st prio-zero"'
         hiding = self.new_client()
-        hiding.cookies.set(ACTIVE_RUN_FILTERS_COOKIE_NAME, "none")
+        hiding.cookies.set(PAUSED_HIDDEN_RUNS_COOKIE_NAME, "numgames")
         for _ in range(2):
-            self.assertIn("display: none !important", hiding.get("/tests").text)
-            self.assertNotIn("display: none !important", self.client.get("/tests").text)
+            self.assertIn(f"{row} hidden>", hiding.get("/tests").text)
+            self.assertIn(f"{row}>", self.client.get("/tests").text)
 
 
 class TestSnapshotContent(_AnonymousListTestCase):
@@ -372,7 +374,7 @@ class TestSnapshotContent(_AnonymousListTestCase):
             store(cache, key, value)
 
         hiding = self.new_client()
-        hiding.cookies.set(ACTIVE_RUN_FILTERS_COOKIE_NAME, "none")
+        hiding.cookies.set(ACTIVE_HIDDEN_RUNS_COOKIE_NAME, "numgames")
         with patch.object(LRUCache, "__setitem__", record):
             for client in (self.client, hiding):
                 for path in LIST_PAGES:

@@ -1315,7 +1315,9 @@ def build_run_table_rows(
             {
                 "run": run,
                 "run_id": run_id,
-                "active_filter_index": run.get("_active_filter_index"),
+                # The view sets these two for a table with run filters.
+                "filter_values": "",
+                "hidden": False,
                 "start_date_label": start_date_label,
                 "user_short": user_short,
                 "user_name": username,

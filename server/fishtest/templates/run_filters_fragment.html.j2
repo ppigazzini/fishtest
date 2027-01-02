@@ -1,0 +1,47 @@
+<div class="run-filters mb-2"
+     role="group"
+     aria-label="Filters of the {{ header }} table"
+     data-panel="{{ panel_id }}"
+     data-heading="{{ header }}"
+     data-hidden-cookie="{{ run_filters.hidden_cookie }}"
+     data-panel-cookie="{{ run_filters.panel_cookie }}"
+     data-cookie-max-age="{{ cookies.ui_state_max_age }}">
+  <button type="button"
+          class="run-filters-toggle"
+          aria-expanded="{{ 'false' if run_filters.panel_hidden else 'true' }}"
+          aria-controls="{{ panel_id }}-filters-panel"
+          aria-label="Toggle the filters of the {{ header }} table"
+          title="Toggle the filters">
+    <i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
+  </button>
+  <div id="{{ panel_id }}-filters-panel"
+       class="run-filters-panel"{{ ' hidden' if run_filters.panel_hidden }}>
+    <div class="run-filters-group">
+      <div class="run-filters-boxes">
+        <div class="form-check mb-0">
+          <input class="form-check-input run-filters-all" type="checkbox"
+                 id="{{ panel_id }}-filter-all" autocomplete="off"{{ '' if run_filters.hidden_values else ' checked' }}>
+          <label class="form-check-label fw-semibold"
+                 for="{{ panel_id }}-filter-all">All</label>
+        </div>
+      </div>
+    </div>
+    {% for group, values in run_filters.groups.items() %}
+      {% set group_id = panel_id ~ '-filters-' ~ group | lower %}
+      <div class="run-filters-group" role="group" aria-labelledby="{{ group_id }}">
+        <small id="{{ group_id }}" class="text-body-secondary">{{ group }}</small>
+        <div class="run-filters-boxes">
+          {% for value, label in values.items() %}
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox"
+                     id="{{ panel_id }}-filter-{{ value }}" value="{{ value }}"
+                     autocomplete="off"{{ '' if value in run_filters.hidden_values else ' checked' }}>
+              <label class="form-check-label"
+                     for="{{ panel_id }}-filter-{{ value }}">{{ label }}</label>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>

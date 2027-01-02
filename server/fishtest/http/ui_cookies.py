@@ -15,7 +15,7 @@ from fishtest.http.session_middleware import _is_https_scope
 if TYPE_CHECKING:
     from starlette.requests import Request
 
-ACTIVE_RUN_FILTERS_COOKIE_NAME: Final[str] = "active_run_filters"
+ACTIVE_HIDDEN_RUNS_COOKIE_NAME: Final[str] = "active_hidden_runs"
 ACTIVE_RUN_FILTERS_PANEL_COOKIE_NAME: Final[str] = "active_run_filters_panel"
 CONTRIBUTORS_FINDME_COOKIE_NAME: Final[str] = "contributors_findme"
 LIVE_ELO_MODE_COOKIE_NAME: Final[str] = "live_elo_mode"
@@ -27,6 +27,8 @@ MACHINES_QUERY_COOKIE_NAME: Final[str] = "machines_q"
 MACHINES_SORT_COOKIE_NAME: Final[str] = "machines_sort"
 MACHINES_STATE_COOKIE_NAME: Final[str] = "machines_state"
 MASTER_ONLY_COOKIE_NAME: Final[str] = "master_only"
+PAUSED_HIDDEN_RUNS_COOKIE_NAME: Final[str] = "paused_hidden_runs"
+PAUSED_RUN_FILTERS_PANEL_COOKIE_NAME: Final[str] = "paused_run_filters_panel"
 SPSA_PERCENTAGE_COOKIE_NAME: Final[str] = "spsa_percentage"
 TASKS_ORDER_COOKIE_NAME: Final[str] = "tasks_order"
 TASKS_QUERY_COOKIE_NAME: Final[str] = "tasks_q"

@@ -198,7 +198,6 @@ response = await run_in_threadpool(
 | `poll`, `finished`, `cookies` | UI settings, `server/fishtest/http/jinja.py` |
 | `htmx.input_changed_delay_ms` | `server/fishtest/http/jinja.py` |
 | Formatting helpers | `server/fishtest/http/template_helpers.py` |
-| `get_tc_ratio` | `server/fishtest/util.py` |
 | `gh`, `fishtest` | registered in `server/fishtest/http/jinja.py` |
 | `copy`, `datetime`, `math`, `float`, `urllib` | Python modules and builtins |
 
