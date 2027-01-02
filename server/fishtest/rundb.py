@@ -2242,9 +2242,11 @@ After fixing the issues you can unblock the worker at
         now = datetime.now(UTC)
         if "start_time" not in run or (now - run["start_time"]).days > 30:
             return "Run too old to be purged"
-        # Do not revive failed runs
+        # Do not revive failed and deleted runs
         if run.get("failed", False):
             return "You cannot purge a failed run"
+        if run["deleted"]:
+            return "You cannot purge a deleted run"
         message = "No bad workers"
 
         tasks = copy.copy(run["tasks"])

@@ -686,5 +686,10 @@ def is_same_user(request: Any, run: dict[str, Any]) -> bool:  # noqa: ANN401
 
 
 def can_modify_run(request: Any, run: dict[str, Any]) -> bool:  # noqa: ANN401
-    """Check whether the user may modify the run."""
-    return is_same_user(request, run) or request.has_permission("approve_run")
+    """Check whether the user may modify the run.
+
+    A deleted run is for an approver only, because a modify can make it active again.
+    """
+    return request.has_permission("approve_run") or (
+        is_same_user(request, run) and not run["deleted"]
+    )

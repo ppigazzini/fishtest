@@ -828,6 +828,10 @@ protection against abuse, for example an offensive description or branch name.
   and the event log keeps its entries, which have the branch name.
 - The author of a test takes it out of the queue with Stop, and it is then a
   finished test.
+- An approver brings back a deleted test with games left with Modify. A purge
+  does nothing on a deleted test, as on a failed one.
+- `/tests/modify`, `/tests/purge` and `/tests/stop` refuse any other user on a
+  deleted test, the author included, and the page does not show their buttons.
 
 ## Notification bells
 

@@ -744,7 +744,7 @@ Rendered structure:
 | `tasks_login_url` | string, for an anonymous client only |
 | `follow` | int |
 | `has_pgns` | bool (run has stored task PGNs) |
-| `can_modify_run` | bool |
+| `can_modify_run` | bool, true for an approver, and for the author until the run is deleted |
 | `same_user` | bool |
 | `pt_info` | dict |
 | `document_size` | int |

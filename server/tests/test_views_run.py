@@ -1,6 +1,7 @@
 """Test run-creation and run-mutation helper contracts."""
 
 import copy
+import itertools
 import re
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -518,7 +519,7 @@ class RunPermissionTests(unittest.TestCase):
         self.assertEqual(original_run["args"]["username"], "TestRunOwner")
 
     def test_run_permission_helpers_follow_owner_or_approver_contract(self):
-        run = {"args": {"username": "TestRunOwner"}}
+        run = {"args": {"username": "TestRunOwner"}, "deleted": False}
         owner_request = _RequestStub(post_data=_valid_post_data())
         approver_request = _RequestStub(
             post_data=_valid_post_data(),
@@ -529,6 +530,10 @@ class RunPermissionTests(unittest.TestCase):
         self.assertTrue(is_same_user(owner_request, run))
         self.assertFalse(is_same_user(approver_request, run))
         self.assertTrue(can_modify_run(owner_request, run))
+        self.assertTrue(can_modify_run(approver_request, run))
+
+        run["deleted"] = True
+        self.assertFalse(can_modify_run(owner_request, run))
         self.assertTrue(can_modify_run(approver_request, run))
 
 
@@ -734,6 +739,61 @@ class TestRunActionViews(UiUserTestCase):
                         self.assertEqual(response.status_code, 302)
                         self.assertEqual(response.headers["location"], location)
                         self.assertEqual(self.rundb.get_run(run_id), before)
+
+    def test_only_an_approver_brings_a_deleted_run_back(self):
+        self._login_user()
+        run_id = self._runs_of_another_user()["active"]
+        run = self.rundb.get_run(run_id)
+        run["args"] |= {
+            "username": self.username,
+            "auto_purge": True,
+            "num_games": 1000,
+        }
+        # A purge removes the games of a worker with crashes.
+        run["tasks"][0]["stats"]["crashes"] = run["results"]["crashes"] = 4
+        self.rundb.set_inactive_run(run)
+        runs_schema.validate(run)
+        before = copy.deepcopy(run)
+
+        fields = {
+            "modify": {
+                "run": run_id,
+                "num-games": str(run["args"]["num_games"]),
+                "priority": str(run["args"]["priority"]),
+                "throughput": str(run["args"]["throughput"]),
+            },
+            "purge": {"run-id": run_id},
+            "stop": {"run-id": run_id},
+        }
+        original_state = self._set_approver_state()
+        for approver, deleted, route in itertools.product(
+            (True, False), (True, False), fields
+        ):
+            if not approver:
+                self._restore_approver_state(*original_state)
+            with self.subTest(approver=approver, deleted=deleted, route=route):
+                run.clear()
+                run.update(copy.deepcopy(before) | {"deleted": deleted})
+                self.rundb.unfinished_runs.discard(run_id)
+                page = self.client.get(f"/tests/view/{run_id}").text
+                for shown in ("modify", "purge"):
+                    self.assertEqual(
+                        f'action="/tests/{shown}"' in page, approver or not deleted
+                    )
+
+                csrf = test_support.extract_csrf_token(page)
+                self.client.post(
+                    f"/tests/{route}",
+                    data=fields[route] | {"csrf_token": csrf},
+                    follow_redirects=False,
+                )
+                # The three bring back a run that is not deleted.
+                back = not deleted or (approver and route == "modify")
+                self.assertEqual(run_id in self.rundb.unfinished_runs, back)
+                self.assertEqual(run["finished"], not back)
+                self.assertEqual(run["deleted"], not back)
+                if deleted and not approver:
+                    self.assertEqual(run, before | {"deleted": True})
 
     def test_tests_modify_sends_csrf_token(self):
         self._login_user()

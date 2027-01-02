@@ -2887,7 +2887,10 @@ def tests_modify(request: _ViewContext) -> RedirectResponse | dict[str, Any]:  #
         return validation_error
 
     if not can_modify_run(request, run):
-        request.session.flash("Unable to modify another user's run!", "error")
+        request.session.flash(
+            "Only an approver can modify a deleted run or another user's run!",
+            "error",
+        )
         return home(request)
 
     run_id = run["_id"]
@@ -2969,7 +2972,10 @@ def tests_stop(request: _ViewContext) -> RedirectResponse | dict[str, Any]:
     if "run-id" in request.POST:
         run = request.rundb.get_run(request.POST["run-id"])
         if not can_modify_run(request, run):
-            request.session.flash("Unable to modify another users run!", "error")
+            request.session.flash(
+                "Only an approver can stop a deleted run or another user's run!",
+                "error",
+            )
             return home(request)
 
         request.rundb.stop_run(request.POST["run-id"])
@@ -3006,9 +3012,9 @@ def tests_approve(request: _ViewContext) -> RedirectResponse:
 
 def tests_purge(request: _ViewContext) -> RedirectResponse | dict[str, Any]:
     run = request.rundb.get_run(request.POST["run-id"])
-    if not request.has_permission("approve_run") and not is_same_user(request, run):
+    if not can_modify_run(request, run):
         request.session.flash(
-            "Only approvers or the submitting user can purge the run.",
+            "Only an approver can purge a deleted run or another user's run!",
         )
         return RedirectResponse(url="/login", status_code=302)
 
