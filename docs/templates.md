@@ -516,7 +516,6 @@ Reusable partial included by other templates.
 | `pages` | list of pagination items |
 | `toggle` | string or None |
 | `toggle_state` | `"Hide"` or `"Show"` |
-| `show_delete` | bool |
 | `run_filters` | dict or None: the context of `run_filters_fragment.html.j2` |
 
 ### `run_tables.html.j2`
@@ -1022,7 +1021,7 @@ of `/tests`. See [Run filters](ui-reference.md#run-filters).
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `panels` | list of dicts | Each: `tbody_id`, `rows`, `show_delete`, `empty_text` |
+| `panels` | list of dicts | Each: `tbody_id`, `rows`, `empty_text` |
 | `count_updates` | list of dicts | Each: `id`, `text` (OOB count spans) |
 | `machines_count` | int or absent | Worker count (OOB `#workers-count`) |
 | `workers_count_text` | string or absent | The workers-counter text for `#workers-count` |
@@ -1162,7 +1161,6 @@ link back to its normal color.
 | Key | Type |
 |-----|------|
 | `row` | run row dict |
-| `show_delete` | bool |
 | `show_gauge` | bool |
 
 The `row` payload is shaped by `build_run_table_rows()` in

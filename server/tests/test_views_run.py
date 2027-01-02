@@ -1,5 +1,6 @@
 """Test run-creation and run-mutation helper contracts."""
 
+import copy
 import re
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -10,7 +11,9 @@ import test_support
 from starlette.responses import RedirectResponse
 from ui_user_test_case import UiUserTestCase
 
+from fishtest.api import WORKER_VERSION
 from fishtest.run_cache import Prio
+from fishtest.schemas import runs_schema
 from fishtest.spsa_workflow import parse_spsa_params
 from fishtest.views_run import (
     _RUN_MODIFY_MAX_AGE_DAYS,
@@ -553,27 +556,6 @@ class TestRunActionViews(UiUserTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers.get("location"), "/tests")
 
-    def test_tests_delete_hx_redirects_home(self):
-        self._login_user()
-        run_id = self._create_run()
-
-        response = self.client.get(f"/tests/view/{run_id}")
-        self.assertEqual(response.status_code, 200)
-        csrf = test_support.extract_csrf_token(response.text)
-
-        response = self.client.post(
-            "/tests/delete",
-            data={
-                "run-id": run_id,
-                "csrf_token": csrf,
-            },
-            headers={"HX-Request": "true", "HX-Request-Type": "partial"},
-            follow_redirects=False,
-        )
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers.get("location"), "/tests")
-
     def test_tests_purge_hx_detail_redirects_home(self):
         self._login_user()
         run_id = self._create_run()
@@ -620,28 +602,138 @@ class TestRunActionViews(UiUserTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers.get("location"), "/tests")
 
-    def test_tests_delete_hx_error_redirects_home(self):
-        self._login_user()
-        run_id = self._create_run()
-        run = self.rundb.get_run(run_id)
-        run["args"]["username"] = "some_other_user"
-        self.rundb.buffer(run, priority=Prio.SAVE_NOW)
-
-        response = self.client.get(f"/tests/view/{run_id}")
-        self.assertEqual(response.status_code, 200)
-        csrf = test_support.extract_csrf_token(response.text)
-
-        response = self.client.post(
-            "/tests/delete",
-            data={
-                "run-id": run_id,
-                "csrf_token": csrf,
+    def _runs_of_another_user(self):
+        """Return the id of a run in each state."""
+        worker = {
+            "uname": "Linux 6.1",
+            "architecture": ["64bit", "ELF"],
+            "concurrency": 1,
+            "max_memory": 5702,
+            "min_threads": 1,
+            "username": "SomeWorker",
+            "version": WORKER_VERSION,
+            "python_version": [3, 14, 0],
+            "gcc_version": [13, 2, 0],
+            "compiler": "g++",
+            "unique_key": "amaya-5a28-4b7d-b27b-d78d97ecf11a",
+            "near_github_api_limit": False,
+            "modified": True,
+            "ARCH": "?",
+            "nps": 0.0,
+            "worker_arch": "unknown",
+            "remote_addr": "127.0.0.1",
+            "country_code": "?",
+        }
+        task = {
+            "num_games": 200,
+            "active": True,
+            "worker_info": worker,
+            "last_updated": datetime.now(UTC),
+            "start": 0,
+            "stats": {
+                "wins": 0,
+                "losses": 0,
+                "draws": 0,
+                "crashes": 0,
+                "time_losses": 0,
+                "pentanomial": 5 * [0],
             },
-            headers={"HX-Request": "true", "HX-Request-Type": "partial"},
+        }
+        approved = {"approved": True, "approver": "SomeApprover"}
+        states = {
+            "pending": {"approved": False},
+            "queued": approved,
+            "active": approved
+            | {
+                "tasks": [task],
+                "workers": 1,
+                "cores": 1,
+                "committed_games": 200,
+                "total_games": 200,
+            },
+            "finished": approved | {"finished": True},
+            "failed": approved | {"finished": True, "failed": True, "failures": 1},
+            "old": approved | {"finished": True},
+        }
+        runs = {}
+        for state, fields in states.items():
+            run_id = self._create_run()
+            run = self.rundb.get_run(run_id)
+            run["args"]["username"] = "SomeOtherUser"
+            run.update(fields)
+            if state == "old":
+                del run["version"], run["results"]["pentanomial"]
+            else:
+                runs_schema.validate(run)
+            if run["finished"]:
+                self.rundb.unfinished_runs.discard(run_id)
+            if state == "active":
+                self.rundb.connections_counter["127.0.0.1"] = 1
+            self.rundb.buffer(run, priority=Prio.SAVE_NOW)
+            runs[state] = run_id
+        return runs
+
+    def _delete(self, client, run_id):
+        csrf = test_support.extract_csrf_token(client.get("/tests").text)
+        return client.post(
+            "/tests/delete",
+            data={"run-id": run_id, "csrf_token": csrf},
             follow_redirects=False,
         )
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers.get("location"), "/tests")
+
+    def test_an_approver_deletes_a_run_in_any_state(self):
+        original_state = self._set_approver_state()
+        self.addCleanup(self._restore_approver_state, *original_state)
+        self._login_user()
+        for state, run_id in self._runs_of_another_user().items():
+            with self.subTest(state=state):
+                page = self.client.get(f"/tests/view/{run_id}").text
+                self.assertEqual(page.count('action="/tests/delete"'), 1)
+
+                response = self._delete(self.client, run_id)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers["location"], "/tests")
+
+                run = self.rundb.get_run(run_id)
+                if state != "old":
+                    runs_schema.validate(run)
+                self.assertTrue(run["deleted"] and run["finished"])
+                self.assertEqual((run["workers"], run["cores"]), (0, 0))
+                self.assertNotIn(run_id, self.rundb.unfinished_runs)
+                event = self.rundb.db.actions.find_one({"run_id": run_id})
+                self.assertEqual(event["action"], "delete_run")
+                self.assertEqual(event["username"], self.username)
+
+                # The page stays, and there is nothing left to delete.
+                page = self.client.get(f"/tests/view/{run_id}").text
+                self.assertIn("this test has been deleted", page)
+                self.assertNotIn('action="/tests/delete"', page)
+                for path in ("/tests", "/tests/finished"):
+                    self.assertNotIn(run_id, self.client.get(path).text)
+
+    def test_only_an_approver_deletes_a_run(self):
+        self._login_user()
+        anonymous = test_support.make_test_client(
+            rundb=self.rundb,
+            include_api=False,
+            include_views=True,
+        )
+        for state, run_id in self._runs_of_another_user().items():
+            for author in ("SomeOtherUser", self.username):
+                run = self.rundb.get_run(run_id)
+                run["args"]["username"] = author
+                before = copy.deepcopy(run)
+                for client, location in (
+                    (self.client, "/tests"),
+                    (anonymous, "/login"),
+                ):
+                    with self.subTest(state=state, author=author, location=location):
+                        page = client.get(f"/tests/view/{run_id}").text
+                        self.assertNotIn('action="/tests/delete"', page)
+                        response = self._delete(client, run_id)
+                        self.assertEqual(response.status_code, 302)
+                        self.assertEqual(response.headers["location"], location)
+                        self.assertEqual(self.rundb.get_run(run_id), before)
 
     def test_tests_modify_sends_csrf_token(self):
         self._login_user()

@@ -263,7 +263,6 @@ class _RunTable(TypedDict):
 class _BatchPanel(TypedDict):
     tbody_id: str
     rows: _RunTableRows
-    show_delete: bool
     empty_text: str
 
 
@@ -3037,13 +3036,14 @@ def tests_delete(request: _ViewContext) -> RedirectResponse | dict[str, Any]:
     if not request.authenticated_userid:
         request.session.flash("Please login")
         return RedirectResponse(url="/login", status_code=302)
+    if not request.has_permission("approve_run"):
+        request.session.flash("Only an approver can delete a run!", "error")
+        return home(request)
     if "run-id" in request.POST:
         run = request.rundb.get_run(request.POST["run-id"])
-        if not can_modify_run(request, run):
-            request.session.flash("Unable to modify another users run!", "error")
-            return home(request)
-
-        request.rundb.set_inactive_run(run)
+        # The results of an old finished run can lack what its flags are made of.
+        if not run["finished"]:
+            request.rundb.set_inactive_run(run)
         run["deleted"] = True
         try:
             runs_schema.validate(run, limit=REPORT_LIMIT)
@@ -3198,13 +3198,11 @@ def _build_tests_run_tables_fragment_context(
         {
             "tbody_id": "pending-tbody",
             "rows": tables["pending"]["rows"],
-            "show_delete": True,
             "empty_text": "No tests pending approval",
         },
         {
             "tbody_id": "paused-tbody",
             "rows": tables["paused"]["rows"],
-            "show_delete": True,
             "empty_text": "No queued tests",
         },
         {
@@ -3213,13 +3211,11 @@ def _build_tests_run_tables_fragment_context(
                 failed_runs,
                 allow_github_api_calls=allow_github_api_calls,
             ),
-            "show_delete": True,
             "empty_text": "No failed tests on this page",
         },
         {
             "tbody_id": "active-tbody",
             "rows": tables["active"]["rows"],
-            "show_delete": False,
             "empty_text": "No active tests",
         },
         {
@@ -3228,7 +3224,6 @@ def _build_tests_run_tables_fragment_context(
                 finished_runs,
                 allow_github_api_calls=allow_github_api_calls,
             ),
-            "show_delete": False,
             "empty_text": "",
         },
     ]

@@ -649,3 +649,10 @@ class TestRunFilters(UiUserTestCase):
             ),
             1,
         )
+
+    def test_a_run_list_has_no_delete_button(self):
+        original_state = self._set_approver_state()
+        self.addCleanup(self._restore_approver_state, *original_state)
+        for path in ("/tests", f"/tests/user/{self.username}"):
+            for text in self._tables(path=path):
+                self.assertNotIn("/tests/delete", text)

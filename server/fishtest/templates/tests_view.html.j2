@@ -192,6 +192,27 @@
         <div class="col-12 col-sm">
           <a class="btn btn-light border w-100" href="/tests/run?id={{ run_id }}">Reschedule</a>
         </div>
+        {% if approver and not run["deleted"] %}
+          <div class="col-12 col-sm dropdown run-delete">
+            <button
+              type="button"
+              class="btn btn-danger w-100"
+              data-bs-toggle="dropdown"
+              aria-expanded="false"
+              aria-label="Delete the test"
+              title="Delete the test"
+            >
+              <i class="fas fa-trash-alt" aria-hidden="true"></i>
+            </button>
+            <div class="dropdown-menu dropdown-menu-end">
+              <form action="/tests/delete" method="POST" data-stop-delete-run-id="{{ run_id }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="run-id" value="{{ run_id }}">
+                <button type="submit" class="btn btn-danger">Confirm</button>
+              </form>
+            </div>
+          </div>
+        {% endif %}
       </div>
       <hr>
       {% if warnings != [] %}

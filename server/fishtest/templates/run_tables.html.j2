@@ -17,7 +17,6 @@
 
   {% with
     runs=unfinished_run_tables.pending.rows,
-    show_delete=True,
     header=unfinished_run_tables.pending.heading,
     count=unfinished_run_tables.pending.rows | length,
     count_text=unfinished_run_tables.pending.count_text,
@@ -34,7 +33,6 @@
 
   {% with
     runs=unfinished_run_tables.paused.rows,
-    show_delete=True,
     header=unfinished_run_tables.paused.heading,
     count=unfinished_run_tables.paused.rows | length,
     count_text=unfinished_run_tables.paused.count_text,
@@ -51,7 +49,6 @@
 
   {% with
     runs=failed_runs,
-    show_delete=True,
     toggle=failed_toggle,
     cookie_name=failed_toggle ~ '_state',
     toggle_state=toggle_states.get(failed_toggle, 'Show'),

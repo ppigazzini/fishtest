@@ -1,31 +1,4 @@
 <tr id="run-{{ row.run_id }}"{% if row.filter_values %} data-filter-values="{{ row.filter_values }}"{% endif %}{% if row.hidden %} hidden{% endif %}>
-  {% if show_delete %}
-    <td style="width: 1%;" class="run-button run-deny">
-      <div class="dropdown">
-        <button
-          type="button"
-          class="btn btn-danger btn-sm"
-          data-bs-toggle="dropdown"
-          aria-label="Open delete menu"
-        >
-          <i class="fas fa-trash-alt" aria-hidden="true"></i>
-        </button>
-        <div class="dropdown-menu" role="menu">
-          <form
-            action="/tests/delete"
-            method="POST"
-            style="display: inline;"
-            data-stop-delete-run-id="{{ row.run_id }}"
-          >
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="run-id" value="{{ row.run_id }}">
-            <button type="submit" class="btn btn-danger btn-mini">Confirm</button>
-          </form>
-        </div>
-      </div>
-    </td>
-  {% endif %}
-
   <td style="width: 6%;" class="run-date">
     {{ row.start_date_label }}
   </td>

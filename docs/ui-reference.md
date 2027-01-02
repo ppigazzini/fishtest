@@ -56,7 +56,7 @@ it on `POST` opt into `GET, POST` explicitly, while pure mutations stay
 | `/tests/stop` | POST | `tests_stop` | -- | CSRF, primary |
 | `/tests/approve` | POST | `tests_approve` | -- | CSRF, primary |
 | `/tests/purge` | POST | `tests_purge` | -- | CSRF, primary |
-| `/tests/delete` | POST | `tests_delete` | -- | CSRF, primary |
+| `/tests/delete` | POST | `tests_delete` | -- | CSRF, primary; for an approver, see [Delete a test](#delete-a-test) |
 | `/tests/view/{id}` | GET | `tests_view` | `tests_view.html.j2` | Full detail page; renders server-owned Open Graph metadata with a query-free canonical URL and a Discord-oriented multi-line `og:description`; unfinished runs poll the merged detail fragment endpoint and the dedicated tasks endpoint |
 | `/tests/view/{id}/detail` | GET | `tests_view_detail` | `tests_view_detail_fragment.html.j2` | Fragment-only; no page-head metadata; OOB refresh for ELO, run status, active-worker totals, detail, time, chi-square, and the retained SPSA data payload |
 | `/tests/live_elo/{id}` | GET | `tests_live_elo` | `tests_live_elo.html.j2` | Live Elo page + dual-scale gauge |
@@ -808,6 +808,20 @@ threads in it, and the limits are between the ratios of the form:
 - The server renders the rows, the checkboxes and the heading from the cookies,
   in the page and in the answer of a poll. A hidden row has the `hidden`
   attribute.
+
+## Delete a test
+
+`/tests/view/{id}` has a delete button for an approver, with a Confirm, on every
+test that is not deleted: pending, queued, active, failed or finished. It is a
+protection against abuse, for example an offensive description or branch name.
+`/tests/delete` refuses any other user, the author of the test included.
+
+- A deleted test leaves the queue, and no page that lists or searches the tests
+  shows it.
+- Its page stays open at its link with the note "this test has been deleted",
+  and the event log keeps its entries, which have the branch name.
+- The author of a test takes it out of the queue with Stop, and it is then a
+  finished test.
 
 ## Notification bells
 
