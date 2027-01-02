@@ -67,6 +67,7 @@ button.notifications:focus-visible {
   }
 
   .run-table .run-date,
+  .run-table .run-position,
   .run-table .run-user,
   .run-table .run-view,
   .run-table .run-notification,
@@ -391,6 +392,10 @@ legend {
 .run-date,
 .run-diff {
   text-align: center;
+}
+
+.run-position {
+  text-align: end;
 }
 
 /* Left navigation */

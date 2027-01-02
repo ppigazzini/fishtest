@@ -237,7 +237,7 @@ _RUN_FILTER_COOKIES = {
     "paused": (PAUSED_HIDDEN_RUNS_COOKIE_NAME, PAUSED_RUN_FILTERS_PANEL_COOKIE_NAME),
 }
 
-type _RunTableRow = dict[str, str | list[dict[object, object]] | bool]
+type _RunTableRow = dict[str, str | list[dict[object, object]] | bool | int]
 type _RunTableRows = list[_RunTableRow]
 type _SpsaTableRow = list[str]
 type _RunArgValue = str | list[str | _SpsaTableRow]
@@ -331,7 +331,11 @@ def _build_unfinished_run_tables(
     username: str,
     allow_github_api_calls: bool,
 ) -> dict[str, _RunTable]:
-    """Return the tables of the unfinished runs, by the name of their panel."""
+    """Return the tables of the unfinished runs, by the name of their panel.
+
+    `runs` has the runs of every user, so a run has the same position in the table of
+    /tests and in the one of its author.
+    """
     pending = runs["pending"]
     runs_by_panel = {
         "pending": ("Pending approval", [r for r in pending if not r.get("approved")]),
@@ -340,10 +344,17 @@ def _build_unfinished_run_tables(
     }
     tables: dict[str, _RunTable] = {}
     for panel, (heading, panel_runs) in runs_by_panel.items():
+        numbered = [
+            (position, run)
+            for position, run in enumerate(panel_runs, start=1)
+            if username in ("", run["args"]["username"])
+        ]
         rows = build_run_table_rows(
-            panel_runs,
+            [run for _, run in numbered],
             allow_github_api_calls=allow_github_api_calls,
         )
+        for (position, _), row in zip(numbered, rows, strict=True):
+            row["position"] = position
         filters, count = None, str(len(rows))
         if panel in _RUN_FILTER_COOKIES and not username:
             filters = _apply_run_filters(request, panel, panel_runs, rows)
@@ -2611,7 +2622,7 @@ def tests_user(request: _ViewContext) -> dict[str, Any] | Response:
         "is_approver": is_approver,
     }
     if finished_context["page_idx"] == 0:
-        runs = request.rundb.aggregate_unfinished_runs(username=username)[0]
+        runs = request.rundb.aggregate_unfinished_runs()[0]
         response["run_tables_ctx"] = _build_run_tables_context(
             request,
             runs=runs,
@@ -3184,7 +3195,7 @@ def _build_tests_run_tables_fragment_context(
         nps,
         games_per_minute,
         machines_count,
-    ) = request.rundb.aggregate_unfinished_runs(username=username or None)
+    ) = request.rundb.aggregate_unfinished_runs()
 
     allow_github_api_calls = request.has_permission("approve_run")
     tables = _build_unfinished_run_tables(

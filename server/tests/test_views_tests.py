@@ -1,20 +1,23 @@
 # ruff: noqa: ANN201, ANN206, D100, D101, D102, E501, INP001, PT009
 """Test `/tests` and `/tests/user/{username}` UI route contracts."""
 
+import copy
 import random
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, ClassVar, Literal
 from unittest.mock import patch
 
 import test_support
+from annotated_types import Ge
 from ui_user_test_case import UiUserTestCase
 from valgebra import Validator
 from valgebra_jsonschema.sample import Sampler
 
 from fishtest import views
 from fishtest.http.settings import UI_STATE_COOKIE_MAX_AGE_SECONDS
+from fishtest.run_cache import Prio
 from fishtest.stats.gittins import is_simplification
 
 
@@ -666,3 +669,194 @@ class TestRunFilters(UiUserTestCase):
             page, _ = self._tables(path=path)
             self.assertEqual(page.count("queue-panel-scroll"), 1)
             self.assertRegex(page, window + r'\s+<thead></thead>\s+<tbody id="paused-')
+
+
+_QUEUE = {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": 30,
+    "items": {
+        "type": "object",
+        "properties": {
+            "mine": {"type": "boolean"},
+            "approved": {"type": "boolean"},
+            "workers": {"type": "integer", "minimum": 0, "maximum": 1},
+            "llr": {"type": "number", "minimum": -3, "maximum": 3},
+            "priority": {"type": "integer", "minimum": -1, "maximum": 1},
+            "itp": {"type": "integer", "minimum": 99, "maximum": 101},
+        },
+    },
+}
+_QUEUE["items"]["required"] = list(_QUEUE["items"]["properties"])
+# The position, the id and the state of a row.
+_ROWS = Validator(list[tuple[Annotated[int, Ge(1)], str, bool]])
+
+
+class TestRunPositions(UiUserTestCase):
+    """The position of a run in the tables of the unfinished runs."""
+
+    username = "TestRunPositionsUser"
+    POSITION = r'class="run-position">\s+(\d+)\s+</td>'
+    HEADINGS: ClassVar = {
+        "pending": "Pending approval",
+        "paused": "Queued",
+        "active": "Active",
+    }
+    DATE = r'class="run-date">\s+(\d\d-\d\d-\d\d)\s+</td>'
+
+    def setUp(self):
+        super().setUp()
+        test_support.authenticate_client(self.client, username=self.username)
+
+    def _runs(self, queue):
+        now = datetime.now(UTC)
+        sprt = {"elo0": 0.0, "elo1": 2.0, "lower_bound": -2.94, "upper_bound": 2.94}
+        sprt |= {"alpha": 0.05, "beta": 0.05, "state": ""}
+        results = {"wins": 0, "losses": 0, "draws": 0, "pentanomial": 5 * [0]}
+        return [
+            {
+                "_id": f"{i:024x}",
+                "args": {
+                    "username": self.username if run["mine"] else "SomeOtherUser",
+                    "priority": run["priority"],
+                    "itp": run["itp"],
+                    "tc": "10+0.1",
+                    "threads": 1,
+                    "num_games": 1000,
+                    "new_tag": "branch",
+                    "base_tag": "master",
+                    "resolved_base": "0" * 40,
+                    "resolved_new": "0" * 40,
+                    "tests_repo": self.tests_repo,
+                    "sprt": sprt | {"llr": run["llr"]},
+                },
+                "start_time": now - timedelta(minutes=i),
+                "finished": False,
+                "approved": run["approved"],
+                "workers": run["workers"],
+                "cores": run["workers"],
+                "results": results,
+            }
+            for i, run in enumerate(queue)
+        ]
+
+    def _tables(self, path, runs):
+        """Return the rows of each table in the page, after a check of the poll.
+
+        The heading of a table counts its rows, and the poll of a page with no rows is
+        the last one.
+        """
+        tables = []
+        for url, headers in (
+            (path, {}),
+            (
+                f"{path}?live=run_tables",
+                {"HX-Request": "true", "HX-Request-Type": "partial"},
+            ),
+        ):
+            with patch.object(
+                self.rundb,
+                "get_unfinished_runs",
+                return_value=copy.deepcopy(runs),
+            ):
+                text = self.client.get(url, headers=headers).text
+            tables.append({})
+            for panel in ("pending", "paused", "active"):
+                body = re.search(
+                    rf'id="{panel}-tbody".*?</(?:tbody|template)>', text, re.DOTALL
+                ).group(0)
+                self.assertNotIn("run-date", body)
+                rows = re.findall(
+                    rf'<tr id="run-(\w+)"([^>]*)>\s+<td [^>]*{self.POSITION}', body
+                )
+                self.assertEqual(len(rows), body.count("<tr id="))
+                tables[-1][panel] = [
+                    (int(position), run_id, attributes.endswith(" hidden"))
+                    for run_id, attributes, position in rows
+                ]
+                _ROWS.validate(tables[-1][panel])
+                count = str(len(rows))
+                if path == "/tests" and f"{panel}_hidden_runs" in self.client.cookies:
+                    count += f" ({sum(not hidden for *_, hidden in tables[-1][panel])})"
+                heading = re.search(rf'id="{panel}-count"[^>]*>\s*([^<]+?)\s*<', text)
+                self.assertEqual(
+                    heading.group(1), f"{self.HEADINGS[panel]} - {count} tests"
+                )
+        self.assertEqual(*tables)
+        last = '<div id="run-tables-poller" hx-swap-oob="delete">' in text
+        self.assertEqual(last, not any(tables[0].values()))
+        return tables[0]
+
+    def test_a_position_is_the_same_on_every_page_and_with_filters(self):
+        user_path = f"/tests/user/{self.username}"
+        drawn = Sampler(_QUEUE, random.Random(1)).draw(_QUEUE, 12)  # noqa: S311
+        # A user with no unfinished runs
+        drawn.append([run | {"mine": False} for run in drawn[0]])
+        for queue in drawn:
+            with self.subTest(queue=queue):
+                runs = self._runs(queue)
+                mine = {
+                    r["_id"] for r in runs if r["args"]["username"] == self.username
+                }
+                self.client.cookies.delete("active_hidden_runs")
+                self.client.cookies.delete("paused_hidden_runs")
+                tables = self._tables("/tests", runs)
+                for panel, rows in tables.items():
+                    # The runs of the table in the order in which workers take them
+                    waiting = [
+                        (-r["args"]["priority"], -r["args"]["itp"], r["start_time"], r)
+                        for r in runs
+                        if not r["workers"] and r["approved"] == (panel == "paused")
+                    ]
+                    if panel == "active":
+                        want = {r["_id"] for r in runs if r["workers"]}
+                        self.assertEqual({run_id for _, run_id, _ in rows}, want)
+                    for position, run_id, _ in rows if panel != "active" else ():
+                        (own,) = (key for *key, r in waiting if r["_id"] == run_id)
+                        before = sum(key < own for *key, _ in waiting)
+                        self.assertEqual(position, before + 1)
+                    self.assertEqual(
+                        [position for position, *_ in rows],
+                        list(range(1, len(rows) + 1)),
+                    )
+
+                # The page of the user has the same positions, for a part of the rows.
+                self.assertEqual(
+                    self._tables(user_path, runs),
+                    {
+                        k: [r for r in rows if r[1] in mine]
+                        for k, rows in tables.items()
+                    },
+                )
+
+                # A filter hides rows and leaves the positions.
+                for panel in ("active", "paused"):
+                    self.client.cookies.set(f"{panel}_hidden_runs", "prio-zero")
+                zero = {r["_id"] for r in runs if r["args"]["priority"] == 0}
+                self.assertEqual(
+                    self._tables("/tests", runs),
+                    {
+                        panel: [
+                            (n, i, panel != "pending" and i in zero) for n, i, _ in rows
+                        ]
+                        for panel, rows in tables.items()
+                    },
+                )
+
+    def test_a_finished_run_shows_its_date(self):
+        finished = self.rundb.get_run(self._create_run())
+        self.rundb.set_inactive_run(finished)
+        date = finished["start_time"].strftime("%y-%m-%d")
+        for failed, panel in ((False, "finished"), (True, "failed")):
+            finished["failed"] = failed
+            self.rundb.buffer(finished, priority=Prio.SAVE_NOW)
+            for path in ("/tests", f"/tests/user/{self.username}"):
+                with self.subTest(panel=panel, path=path):
+                    text = self.client.get(path).text
+                    row = re.search(
+                        rf'id="{panel}-tbody">\s+<tr id="run-{finished["_id"]}">.*?</tr>',
+                        text,
+                        re.DOTALL,
+                    ).group(0)
+                    self.assertEqual(re.findall(self.DATE, row), [date])
+                    self.assertNotIn("run-position", row)

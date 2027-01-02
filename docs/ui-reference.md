@@ -749,6 +749,20 @@ Behavior notes:
 - Machines sorting is fully server-authoritative; there is no client-side
    header sorter.
 
+## Position of a run
+
+A row of the Pending approval, the Queued and the Active table starts with the
+position of the run in that table, from 1. A row of the Failed and the Finished
+table starts with the date of the run.
+
+- The position counts every run of the table. The [run filters](#run-filters) do
+  not change it: with the first two runs hidden, the first row in view has a 3.
+- `/tests/user/{username}` shows the position in the table of `/tests`, so the
+  rows of a user can have the positions 4, 9 and 31.
+- The position in the Queued table is the place among the approved runs that
+  wait for a worker, in the order of [Queued runs](#queued-runs).
+- A poll brings the new positions.
+
 ## Queued runs
 
 The Queued table of `/tests` and `/tests/user/{username}` lists the approved
@@ -809,7 +823,8 @@ threads in it, and the limits are between the ratios of the form:
   some are checked.
 - With a checkbox clear, the heading shows all the runs and those in view:
   `Queued - 102 (17) tests`.
-- The runs in view keep their order, and the stripes of the table follow them.
+- The runs in view keep their order and their [position](#position-of-a-run),
+  and the stripes of the table follow them.
 - The ellipsis button shows or hides the checkboxes.
 - The server renders the rows, the checkboxes and the heading from the cookies,
   in the page and in the answer of a poll. A hidden row has the `hidden`

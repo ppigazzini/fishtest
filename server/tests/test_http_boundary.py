@@ -888,7 +888,16 @@ class TestHttpBoundary(unittest.TestCase):
 
         route_username = "httpboundarytestsuserroute"
         query_username = "httpboundarytestsuserquery"
-        aggregate_result = ({"pending": [], "active": []}, 0.0, 0, 0, 0, 0)
+        run = self.rundb.get_run(self._create_live_elo_run(sprt_state=""))
+        runs = [
+            run
+            | {
+                "_id": f"run-of-{username}",
+                "args": run["args"] | {"username": username},
+            }
+            for username in (query_username, route_username)
+        ]
+        aggregate_result = ({"pending": runs, "active": []}, 0.0, 0, 0, 0, 0)
         finished_context = {
             "failed_runs": [],
             "finished_runs": [],
@@ -910,7 +919,7 @@ class TestHttpBoundary(unittest.TestCase):
                     self.rundb,
                     "aggregate_unfinished_runs",
                     return_value=aggregate_result,
-                ) as aggregate_mock,
+                ),
                 patch.object(
                     views_module,
                     "get_paginated_finished_runs",
@@ -923,7 +932,8 @@ class TestHttpBoundary(unittest.TestCase):
                 )
 
             self.assertEqual(response.status_code, 200)
-            aggregate_mock.assert_called_once_with(username=route_username)
+            self.assertIn(f"run-of-{route_username}", response.text)
+            self.assertNotIn(f"run-of-{query_username}", response.text)
             finished_runs_mock.assert_called_once()
             self.assertEqual(
                 finished_runs_mock.call_args.kwargs.get("username"),

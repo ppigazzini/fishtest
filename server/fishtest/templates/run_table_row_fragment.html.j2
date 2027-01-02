@@ -1,7 +1,13 @@
 <tr id="run-{{ row.run_id }}"{% if row.filter_values %} data-filter-values="{{ row.filter_values }}"{% endif %}{% if row.hidden %} hidden{% endif %}>
-  <td style="width: 6%;" class="run-date">
-    {{ row.start_date_label }}
-  </td>
+  {% if row.position %}
+    <td style="width: 1%;" class="run-position">
+      {{ row.position }}
+    </td>
+  {% else %}
+    <td style="width: 6%;" class="run-date">
+      {{ row.start_date_label }}
+    </td>
+  {% endif %}
 
   <td style="width: 2%;" class="run-user">
     <a href="{{ row.user_url }}" title="{{ row.user_name }}">

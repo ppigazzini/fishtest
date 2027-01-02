@@ -1089,8 +1089,8 @@ class RunDb:
                     )
         return machines
 
-    def aggregate_unfinished_runs(self, username=None):
-        unfinished_runs = self.get_unfinished_runs(username=username)
+    def aggregate_unfinished_runs(self):
+        unfinished_runs = self.get_unfinished_runs()
         factors = self.kvstore.get("author_factors", {})
         runs = {"pending": [], "active": []}
         for run in unfinished_runs:
