@@ -259,8 +259,6 @@ class _RunTable(TypedDict):
     rows: _RunTableRows
     count_text: str
     filters: _RunFilters | None
-    # Whether each row has its number in the page before its position.
-    numbered: bool
 
 
 class _BatchPanel(TypedDict):
@@ -341,25 +339,20 @@ def _build_unfinished_run_tables(
 ) -> dict[str, _RunTable]:
     """Return the tables of the unfinished runs, by the name of their panel.
 
-    `runs` has the runs of every user, so a run has the same position in the table of
-    /tests and in the one of its author.
+    `runs` has the runs of every user, so a run has the same position and the same rank
+    in the table of /tests and in the one of its author.
     """
-    pending: list[tuple[int, dict]] = []
-    queued: list[tuple[int, dict]] = []
-    # The approved runs and the others are in one list, in the order of the workers. A
-    # run that waits for its approval has the place that it would take in the queue.
-    for run in runs["pending"]:
-        (queued if run.get("approved") else pending).append((len(queued) + 1, run))
+    pending = runs["pending"]
     runs_by_panel = {
-        "pending": ("Pending approval", pending),
-        "paused": ("Queued", queued),
-        "active": ("Active", list(enumerate(runs["active"], start=1))),
+        "pending": ("Pending approval", [r for r in pending if not r.get("approved")]),
+        "paused": ("Queued", [r for r in pending if r.get("approved")]),
+        "active": ("Active", runs["active"]),
     }
     tables: dict[str, _RunTable] = {}
-    for panel, (heading, placed) in runs_by_panel.items():
+    for panel, (heading, table_runs) in runs_by_panel.items():
         shown = [
             (position, run)
-            for position, run in placed
+            for position, run in enumerate(table_runs, start=1)
             if username in ("", run["args"]["username"])
         ]
         panel_runs = [run for _, run in shown]
@@ -379,7 +372,6 @@ def _build_unfinished_run_tables(
             "rows": rows,
             "count_text": f"{heading} - {count} tests",
             "filters": filters,
-            "numbered": panel == "pending" or bool(username),
         }
     return tables
 

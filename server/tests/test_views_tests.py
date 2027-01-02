@@ -719,8 +719,8 @@ _QUEUE = {
     },
 }
 _QUEUE["items"]["required"] = list(_QUEUE["items"]["properties"])
-# The position, the id and the state of a row.
-_ROWS = Validator(list[tuple[Annotated[int, Ge(1)], str, bool]])
+# The position, the rank, the id and the state of a row.
+_ROWS = Validator(list[tuple[Annotated[int, Ge(1)], Annotated[int, Ge(1)], str, bool]])
 
 
 # The message of a run in a table that cuts it, with the button that the script shows.
@@ -731,10 +731,12 @@ _CUT_MESSAGE = (
 
 
 class TestRunPositions(UiUserTestCase):
-    """The position of a run in the tables of the unfinished runs."""
+    """The position and the rank of a run in the tables of the unfinished runs."""
 
     username = "TestRunPositionsUser"
-    POSITION = r'class="run-position">(\d+)</td>'
+    POSITION = (
+        r'class="run-position">(\d+)</td>\s+<td [^>]*class="run-rank">\((\d+)\)</td>'
+    )
     HEADINGS: ClassVar = {
         "pending": "Pending approval",
         "paused": "Queued",
@@ -818,8 +820,8 @@ class TestRunPositions(UiUserTestCase):
                 )
                 self.assertEqual(len(rows), body.count("<tr id="))
                 tables[-1][panel] = [
-                    (int(position), run_id, attributes.endswith(" hidden"))
-                    for run_id, attributes, position in rows
+                    (int(position), int(rank), run_id, attributes.endswith(" hidden"))
+                    for run_id, attributes, position, rank in rows
                 ]
                 _ROWS.validate(tables[-1][panel])
                 cells = re.findall(r'<td class="run-info">(.*?)</td>', body, re.DOTALL)
@@ -831,13 +833,6 @@ class TestRunPositions(UiUserTestCase):
                     self.assertEqual(
                         html.unescape(message.replace("<br>", "\n")).strip(),
                         messages[run_id].strip(),
-                    )
-                if not headers:
-                    # The page of a user has the number of each row too.
-                    table = text[: text.index(f'<tbody id="{panel}-tbody"')]
-                    self.assertEqual(
-                        "run-table-numbered" in table[table.rindex("<table") :],
-                        panel == "pending" or path != "/tests",
                     )
                 count = str(len(rows))
                 if path == "/tests" and f"{panel}_hidden_runs" in self.client.cookies:
@@ -851,7 +846,7 @@ class TestRunPositions(UiUserTestCase):
         self.assertEqual(last, not any(tables[0].values()))
         return tables[0]
 
-    def test_a_position_is_the_same_on_every_page_and_with_filters(self):
+    def test_the_numbers_are_the_same_on_every_page_and_with_filters(self):
         user_path = f"/tests/user/{self.username}"
         drawn = Sampler(_QUEUE, random.Random(1)).draw(_QUEUE, 12)  # noqa: S311
         # A user with no unfinished runs
@@ -862,7 +857,7 @@ class TestRunPositions(UiUserTestCase):
                 mine = {
                     r["_id"] for r in runs if r["args"]["username"] == self.username
                 }
-                queued = [r for r in runs if self._panel(r) == "paused"]
+                approved = [r for r in runs if r["approved"]]
                 keys = {
                     r["_id"]: (
                         -r["args"]["priority"],
@@ -876,27 +871,27 @@ class TestRunPositions(UiUserTestCase):
                 tables = self._tables("/tests", runs)
                 for panel, rows in tables.items():
                     want = {r["_id"] for r in runs if self._panel(r) == panel}
-                    self.assertEqual({run_id for _, run_id, _ in rows}, want)
+                    self.assertEqual({run_id for *_, run_id, _ in rows}, want)
                     places = [position for position, *_ in rows]
-                    if panel == "pending":
-                        self.assertEqual(places, sorted(places))
-                    else:
-                        self.assertEqual(places, list(range(1, len(rows) + 1)))
+                    self.assertEqual(places, list(range(1, len(rows) + 1)))
                     # Workers take these approved runs before the run.
-                    for position, run_id, _ in rows if panel != "active" else ():
-                        before = [r for r in queued if keys[r["_id"]] < keys[run_id]]
-                        self.assertEqual(position, len(before) + 1)
+                    for _, rank, run_id, _ in rows:
+                        before = [r for r in approved if keys[r["_id"]] < keys[run_id]]
+                        self.assertEqual(rank, len(before) + 1)
+                    if panel != "active":
+                        ranks = [rank for _, rank, *_ in rows]
+                        self.assertEqual(ranks, sorted(ranks))
 
-                # The page of the user has the same positions, for a part of the rows.
+                # The page of the user has the same numbers, for a part of the rows.
                 self.assertEqual(
                     self._tables(user_path, runs),
                     {
-                        k: [r for r in rows if r[1] in mine]
+                        k: [r for r in rows if r[2] in mine]
                         for k, rows in tables.items()
                     },
                 )
 
-                # A filter hides rows and leaves the positions.
+                # A filter hides rows and leaves the numbers.
                 for panel in ("active", "paused"):
                     self.client.cookies.set(f"{panel}_hidden_runs", "prio-zero")
                 zero = {r["_id"] for r in runs if r["args"]["priority"] == 0}
@@ -904,7 +899,8 @@ class TestRunPositions(UiUserTestCase):
                     self._tables("/tests", runs),
                     {
                         panel: [
-                            (n, i, panel != "pending" and i in zero) for n, i, _ in rows
+                            (*numbers, i, panel != "pending" and i in zero)
+                            for *numbers, i, _ in rows
                         ]
                         for panel, rows in tables.items()
                     },

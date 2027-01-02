@@ -1093,18 +1093,22 @@ class RunDb:
         unfinished_runs = self.get_unfinished_runs()
         factors = self.kvstore.get("author_factors", {})
         runs = {"pending": [], "active": []}
-        for run in unfinished_runs:
-            run["author_factor"] = factors.get(run["args"]["username"], 1.0)
-            state = "active" if run["workers"] > 0 else "pending"
-            runs[state].append(run)
+        approved = 0
         # The order in which workers take the runs
-        runs["pending"].sort(
+        for run in sorted(
+            unfinished_runs,
             key=lambda run: (
                 -run["args"]["priority"],
                 -run["args"].get("itp", 100.0),
                 run["start_time"],
-            )
-        )
+            ),
+        ):
+            # A run that waits for its approval has the rank that it would take.
+            run["rank"] = approved + 1
+            approved += bool(run.get("approved"))
+            run["author_factor"] = factors.get(run["args"]["username"], 1.0)
+            state = "active" if run["workers"] > 0 else "pending"
+            runs[state].append(run)
         runs["active"].sort(
             reverse=True,
             key=lambda run: (

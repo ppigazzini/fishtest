@@ -11,7 +11,6 @@
 {% set count_text = count_text if count_text is defined else none %}
 {% set run_filters = run_filters if run_filters is defined else none %}
 {% set scroll = scroll if scroll is defined else false %}
-{% set numbered = numbered if numbered is defined else false %}
 
 <h4>
 {% if toggle %}
@@ -57,7 +56,7 @@
      Details: docs/architecture.md (section: "Swapping and morphing"). #}
   <div class="{{ 'overflow-auto queue-panel-scroll mb-3' if scroll else 'table-responsive-xl' }}"
        {%- if scroll %} tabindex="0" role="region" aria-labelledby="{{ panel_id }}-count"{% endif %}>
-    <table class="table table-sm run-table{{ ' run-table-numbered' if numbered }}{{ ' mb-0' if scroll }}">
+    <table class="table table-sm run-table{{ ' mb-0' if scroll }}">
       <thead></thead>
       <tbody id="{{ panel_id }}-tbody">
         {% for row in runs %}

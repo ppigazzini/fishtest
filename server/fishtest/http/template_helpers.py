@@ -1317,6 +1317,8 @@ def build_run_table_rows(
                 "run_id": run_id,
                 # The view sets it for a run that is not finished.
                 "position": 0,
+                # A finished run has no rank.
+                "rank": run.get("rank", 0),
                 # The view sets these two for a table with run filters.
                 "filter_values": "",
                 "hidden": False,

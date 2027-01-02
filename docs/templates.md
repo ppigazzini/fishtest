@@ -519,7 +519,6 @@ Reusable partial included by other templates.
 | `toggle_state` | `"Hide"` or `"Show"` |
 | `run_filters` | dict or None: the context of `run_filters_fragment.html.j2` |
 | `scroll` | bool: the table scrolls in a window |
-| `numbered` | bool: a row has its number in the page before its position |
 
 ### `run_tables.html.j2`
 
@@ -527,7 +526,7 @@ Reusable partial included by other templates.
 |-----|------|
 | `page_idx` | int |
 | `prefix` | string |
-| `unfinished_run_tables` | dict of `pending`, `paused` and `active`; each: `heading`, `rows`, `count_text`, `filters`, `numbered` |
+| `unfinished_run_tables` | dict of `pending`, `paused` and `active`; each: `heading`, `rows`, `count_text`, `filters` |
 | `failed_runs` | list of run rows |
 | `finished_runs` | list of run rows |
 | `num_finished_runs` | int |
@@ -1176,8 +1175,8 @@ link back to its normal color.
 
 The `row` payload is shaped by `build_run_table_rows()` in
 `server/fishtest/http/template_helpers.py`. Its `diff_url` field is derived
-from the canonical run diff URL builder. Its `position` is 0 for a finished run,
-whose row has the `start_date_label` instead. See [Position of a
+from the canonical run diff URL builder. Its `position` and its `rank` are 0 for
+a finished run, whose row has the `start_date_label` instead. See [Position of a
 run](ui-reference.md#position-of-a-run).
 
 ### `tasks_content_fragment.html.j2`

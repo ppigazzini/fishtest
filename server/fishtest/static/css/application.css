@@ -68,6 +68,7 @@ button.notifications:focus-visible {
 
   .run-table .run-date,
   .run-table .run-position,
+  .run-table .run-rank,
   .run-table .run-user,
   .run-table .run-view,
   .run-table .run-notification,
@@ -437,29 +438,19 @@ legend {
   overflow-wrap: anywhere;
 }
 
-.run-position {
-  text-align: end;
+/* Two columns that meet between the numbers: 1 (5) and 100 (109) stay together, with
+   the ends of the first number and the brackets of the second one in line. */
+.run-position,
+.run-rank {
   white-space: nowrap;
 }
 
-/* A table of pending runs, or of a part of its runs, has the number of the row in
-   view before the position: 3 (12). */
-.run-table > tbody {
-  counter-reset: row;
+.run-position {
+  text-align: end;
 }
 
-.run-table > tbody > tr {
-  counter-increment: row;
-}
-
-.run-table-numbered .run-position::before,
-.run-table > tbody:has(> tr[hidden]) .run-position::before {
-  content: counter(row) " (";
-}
-
-.run-table-numbered .run-position::after,
-.run-table > tbody:has(> tr[hidden]) .run-position::after {
-  content: ")";
+.run-table .run-rank {
+  padding-inline-start: 0;
 }
 
 /* Left navigation */
