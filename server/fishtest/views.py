@@ -225,11 +225,12 @@ _RUN_FILTER_GROUPS = {
     "Threads": {"st": "ST", "smp": "SMP"},
     "Prio": {"prio-negative": "<0", "prio-zero": "=0", "prio-positive": ">0"},
 }
+# The group that only a logged-in user has.
+_AUTHOR_FILTER_GROUP = {"Author": {"mine": "Mine", "others": "Others"}}
 # The highest TC ratio of an STC and of an LTC. The tests of the new-test form have 1 and
 # 4 for the STC, 6 and 16 for the LTC, 18 and 48 for the VLTC, with one thread and SMP.
 _STC_MAX_TC_RATIO = 5
 _LTC_MAX_TC_RATIO = 17
-_RUN_FILTER_VALUES = frozenset().union(*_RUN_FILTER_GROUPS.values())
 # The tables with run filters, and the cookies of each: the values that the user hides,
 # and whether the checkboxes are out of view.
 _RUN_FILTER_COOKIES = {
@@ -258,6 +259,8 @@ class _RunTable(TypedDict):
     rows: _RunTableRows
     count_text: str
     filters: _RunFilters | None
+    # Whether each row has its number in the page before its position.
+    numbered: bool
 
 
 class _BatchPanel(TypedDict):
@@ -309,14 +312,19 @@ def _apply_run_filters(
 ) -> _RunFilters:
     """Hide the rows with a value that the user does not want to see."""
     hidden_cookie, panel_cookie = _RUN_FILTER_COOKIES[panel]
+    user = request.authenticated_userid
+    groups = _RUN_FILTER_GROUPS | (_AUTHOR_FILTER_GROUP if user else {})
     saved = read_cookie_text(request, hidden_cookie)
-    hidden_values = _RUN_FILTER_VALUES.intersection(saved.split(","))
+    # A value with no checkbox hides nothing: a visitor could not show the runs again.
+    hidden_values = frozenset().union(*groups.values()).intersection(saved.split(","))
     for run, row in zip(runs, rows, strict=True):
         values = _run_filter_values(run)
+        if user:
+            values += ("mine" if run["args"]["username"] == user else "others",)
         row["filter_values"] = " ".join(values)
         row["hidden"] = not hidden_values.isdisjoint(values)
     return {
-        "groups": _RUN_FILTER_GROUPS,
+        "groups": groups,
         "hidden_values": hidden_values,
         "hidden_cookie": hidden_cookie,
         "panel_cookie": panel_cookie,
@@ -365,6 +373,7 @@ def _build_unfinished_run_tables(
             "rows": rows,
             "count_text": f"{heading} - {count} tests",
             "filters": filters,
+            "numbered": bool(username),
         }
     return tables
 

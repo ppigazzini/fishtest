@@ -518,6 +518,7 @@ Reusable partial included by other templates.
 | `toggle_state` | `"Hide"` or `"Show"` |
 | `run_filters` | dict or None: the context of `run_filters_fragment.html.j2` |
 | `scroll` | bool: the table scrolls in a window |
+| `numbered` | bool: a row has its number in the page before its position |
 
 ### `run_tables.html.j2`
 
@@ -525,7 +526,7 @@ Reusable partial included by other templates.
 |-----|------|
 | `page_idx` | int |
 | `prefix` | string |
-| `unfinished_run_tables` | dict of `pending`, `paused` and `active`; each: `heading`, `rows`, `count_text`, `filters` |
+| `unfinished_run_tables` | dict of `pending`, `paused` and `active`; each: `heading`, `rows`, `count_text`, `filters`, `numbered` |
 | `failed_runs` | list of run rows |
 | `finished_runs` | list of run rows |
 | `num_finished_runs` | int |

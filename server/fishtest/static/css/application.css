@@ -396,6 +396,27 @@ legend {
 
 .run-position {
   text-align: end;
+  white-space: nowrap;
+}
+
+/* Where a table shows a part of its runs, each row has its number in view before
+   the position: 3 (12). */
+.run-table > tbody {
+  counter-reset: row;
+}
+
+.run-table > tbody > tr {
+  counter-increment: row;
+}
+
+.run-table-numbered .run-position::before,
+.run-table > tbody:has(> tr[hidden]) .run-position::before {
+  content: counter(row) " (";
+}
+
+.run-table-numbered .run-position::after,
+.run-table > tbody:has(> tr[hidden]) .run-position::after {
+  content: ")";
 }
 
 /* Left navigation */

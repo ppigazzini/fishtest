@@ -1,8 +1,6 @@
 <tr id="run-{{ row.run_id }}"{% if row.filter_values %} data-filter-values="{{ row.filter_values }}"{% endif %}{% if row.hidden %} hidden{% endif %}>
   {% if row.position %}
-    <td style="width: 1%;" class="run-position">
-      {{ row.position }}
-    </td>
+    <td style="width: 1%;" class="run-position">{{ row.position }}</td>
   {% else %}
     <td style="width: 6%;" class="run-date">
       {{ row.start_date_label }}

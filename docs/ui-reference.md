@@ -756,9 +756,12 @@ position of the run in that table, from 1. A row of the Failed and the Finished
 table starts with the date of the run.
 
 - The position counts every run of the table. The [run filters](#run-filters) do
-  not change it: with the first two runs hidden, the first row in view has a 3.
-- `/tests/user/{username}` shows the position in the table of `/tests`, so the
-  rows of a user can have the positions 4, 9 and 31.
+  not change it, and `/tests/user/{username}` shows the position in the table of
+  `/tests`.
+- Where a table shows a part of its runs, a row has two numbers: `3 (12)` is the
+  third row in view, and the 12th run of the whole table. This is so on
+  `/tests/user/{username}`, and on `/tests` if the run filters hide a run. The
+  server sends the position, and `application.css` counts the rows in view.
 - The position in the Queued table is the place among the approved runs that
   wait for a worker, in the order of [Queued runs](#queued-runs).
 - A poll brings the new positions.
@@ -804,6 +807,7 @@ to show. Each table has its own selection. The tables of
 | TC | STC, LTC, VLTC | A TC ratio up to 5, up to 17, and above 17 |
 | Threads | ST, SMP | One thread, and more |
 | Prio | <0, =0, >0 | By the `priority` of the run |
+| Author | Mine, Others | The runs of the logged-in user, and those of other users |
 
 The TC and the threads together are six of the test types of the new-test form:
 an STC SMP has the values STC and SMP. The other two have the TC of one of the
@@ -821,6 +825,8 @@ threads in it, and the limits are between the ratios of the form:
   a run of fixed games have no bounds, so the Bounds checkboxes leave them.
 - "All" checks or clears every checkbox, and has the indeterminate state if only
   some are checked.
+- An anonymous visitor has no Author checkboxes, and a saved "Mine" or "Others"
+  hides nothing from them. It stays in the cookie for the next login.
 - With a checkbox clear, the heading shows all the runs and those in view:
   `Queued - 102 (17) tests`.
 - The runs in view keep their order and their [position](#position-of-a-run),

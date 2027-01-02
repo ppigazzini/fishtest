@@ -10,6 +10,10 @@ function setUpRunFilters(filters) {
   const filtersPanel = filters.querySelector(".run-filters-panel");
   const all = filters.querySelector(".run-filters-all");
   const boxes = [...filters.querySelectorAll("input[value]")];
+  // A visitor has no checkboxes for the author, and keeps what a user saved.
+  const kept = readUiCookie(hiddenCookie)
+    .split(",")
+    .filter((value) => value && !boxes.some((box) => box.value === value));
 
   const apply = () => {
     const hidden = new Set(
@@ -35,9 +39,9 @@ function setUpRunFilters(filters) {
         box.checked = all.checked;
       }
     }
-    const hidden = apply();
-    if (hidden.size) {
-      writeUiCookie(hiddenCookie, [...hidden].join(","), cookieMaxAge);
+    const hidden = [...kept, ...apply()];
+    if (hidden.length) {
+      writeUiCookie(hiddenCookie, hidden.join(","), cookieMaxAge);
     } else {
       clearUiCookie(hiddenCookie);
     }

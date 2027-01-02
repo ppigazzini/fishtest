@@ -459,7 +459,11 @@ class TestRunFilters(UiUserTestCase):
         ("60+0.6", 8, -1, None, "numgames vltc smp prio-negative"),
         ("10+0.1", 2, -10, (-1.0, 1.0), "sprt gain stc smp prio-negative"),
     )
+    # The places of the runs of the user in this list
+    MINE = frozenset({1, 4, 8})
     PANELS = (("active", "Active"), ("paused", "Queued"))
+    GROUPS: ClassVar = views._RUN_FILTER_GROUPS | views._AUTHOR_FILTER_GROUP
+    VALUES: ClassVar = frozenset().union(*GROUPS.values())
 
     def setUp(self):
         super().setUp()
@@ -468,7 +472,8 @@ class TestRunFilters(UiUserTestCase):
     def _runs(self, workers):
         runs = []
         for i, (tc, threads, priority, test, _) in enumerate(self.RUNS):
-            args = {"tc": tc, "threads": threads, "username": self.username}
+            args = {"tc": tc, "threads": threads}
+            args["username"] = self.username if i in self.MINE else "SomeOtherUser"
             args["priority"] = priority
             args |= {"new_tag": f"branch-{i}", "tests_repo": self.tests_repo}
             args |= dict.fromkeys(("resolved_base", "resolved_new"), "0" * 40)
@@ -522,8 +527,7 @@ class TestRunFilters(UiUserTestCase):
 
     def test_the_values_of_a_run(self):
         # A value is in one group only.
-        groups = views._RUN_FILTER_GROUPS
-        self.assertEqual(len(views._RUN_FILTER_VALUES), sum(map(len, groups.values())))
+        self.assertEqual(len(self.VALUES), sum(map(len, self.GROUPS.values())))
         self.assertEqual(
             [" ".join(views._run_filter_values(run)) for run in self._runs(0)],
             [values for *_, values in self.RUNS],
@@ -543,7 +547,7 @@ class TestRunFilters(UiUserTestCase):
                 if sprt := args.get("sprt"):
                     simplification = is_simplification("STC", sprt)
                     self.assertEqual("simply" in values, simplification)
-                self.assertLessEqual(set(values), views._RUN_FILTER_VALUES)
+                self.assertLessEqual(set(values), self.VALUES)
 
     def test_the_tc_and_the_threads_are_the_test_types_of_the_form(self):
         form = Path(views.__file__).with_name("templates") / "tests_run.html.j2"
@@ -566,7 +570,10 @@ class TestRunFilters(UiUserTestCase):
             self.assertIn("stc", views._run_filter_values({"args": args}))
 
     def test_a_table_hides_the_runs_with_an_unchecked_value(self):
-        values = [values for *_, values in self.RUNS]
+        values = [
+            f"{values} {'mine' if i in self.MINE else 'others'}"
+            for i, (*_, values) in enumerate(self.RUNS)
+        ]
         for cookie, shown in (
             ("", 9),
             ("spsa", 8),
@@ -577,10 +584,13 @@ class TestRunFilters(UiUserTestCase):
             ("prio-zero", 3),
             ("prio-negative,prio-positive", 6),
             ("sprt,spsa,numgames", 0),
+            ("others", 3),
+            ("mine", 6),
+            ("others,prio-negative", 2),
             # A value no run has, and one that is not a checkbox.
             (",<b>,all", 9),
         ):
-            hidden = views._RUN_FILTER_VALUES & set(cookie.split(","))
+            hidden = self.VALUES & set(cookie.split(","))
             want = [(v, not hidden.isdisjoint(v.split())) for v in values]
             self.assertEqual(sum(not is_hidden for _, is_hidden in want), shown)
             for panel, heading in self.PANELS:
@@ -600,13 +610,31 @@ class TestRunFilters(UiUserTestCase):
                         other = "paused" if panel == "active" else "active"
                         rows = self._rows(text, other)
                         self.assertEqual(rows, [(v, False) for v in values])
-                    for value in views._RUN_FILTER_VALUES:
+                    for value in self.VALUES:
                         box = re.search(
                             rf'id="{panel}-filter-{value}"[^>]*>', page
                         ).group(0)
                         self.assertEqual(" checked" in box, value not in hidden)
                     box = re.search(rf'id="{panel}-filter-all"[^>]*>', page).group(0)
                     self.assertEqual(" checked" in box, not hidden)
+
+    def test_an_anonymous_visitor_has_no_author_checkboxes(self):
+        self.client.cookies.clear()
+        # What the user saved before the logout hides no run.
+        self.client.cookies.set("paused_hidden_runs", "others,spsa")
+        runs = {"pending": self._runs(0), "active": self._runs(1)}
+        with patch.object(
+            self.rundb,
+            "aggregate_unfinished_runs",
+            return_value=(runs, 0.0, 0, 0, 0, 0),
+        ):
+            page = self.client.get("/tests").text
+        rows = self._rows(page, "paused")
+        self.assertEqual(rows, [(values, "spsa" in values) for *_, values in self.RUNS])
+        self.assertIn(">Queued - 9 (8) tests</span>", page)
+        for panel, _ in self.PANELS:
+            self.assertIn(f'id="{panel}-filter-gain"', page)
+            self.assertNotIn(f'id="{panel}-filter-others"', page)
 
     def test_the_filters_are_on_the_homepage_with_or_without_runs(self):
         for empty in (False, True):
@@ -696,7 +724,7 @@ class TestRunPositions(UiUserTestCase):
     """The position of a run in the tables of the unfinished runs."""
 
     username = "TestRunPositionsUser"
-    POSITION = r'class="run-position">\s+(\d+)\s+</td>'
+    POSITION = r'class="run-position">(\d+)</td>'
     HEADINGS: ClassVar = {
         "pending": "Pending approval",
         "paused": "Queued",
@@ -775,6 +803,13 @@ class TestRunPositions(UiUserTestCase):
                     for run_id, attributes, position in rows
                 ]
                 _ROWS.validate(tables[-1][panel])
+                if not headers:
+                    # The page of a user has the number of each row too.
+                    table = text[: text.index(f'<tbody id="{panel}-tbody"')]
+                    self.assertEqual(
+                        "run-table-numbered" in table[table.rindex("<table") :],
+                        path != "/tests",
+                    )
                 count = str(len(rows))
                 if path == "/tests" and f"{panel}_hidden_runs" in self.client.cookies:
                     count += f" ({sum(not hidden for *_, hidden in tables[-1][panel])})"
